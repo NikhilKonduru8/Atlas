@@ -1,0 +1,119 @@
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="Atlas icon">
+</p>
+
+<h1 align="center">Atlas</h1>
+
+<p align="center">
+  <b>Talk to your Mac.</b> On-device dictation into any app, plus a Claude-powered assistant that can see your screen, point at things, draw diagrams, and drive your computer, all from a notch that comes alive.
+</p>
+
+<p align="center">
+  macOS 14+ · Apple Silicon · Swift / SwiftUI · on-device Parakeet speech-to-text · Claude computer use
+</p>
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| 🎙️ **Dictate anywhere** | Hold **Right ⌘**, talk, let go. Your words are transcribed **on-device** by NVIDIA Parakeet running on the Apple Neural Engine and pasted where your cursor is. It's free, works offline, and takes about 0.1 s to transcribe a sentence. |
+| 🖐️ **Hands-free dictation** | **Double-tap Right ⌘** to keep talking without holding a key; tap again to finish. |
+| ✨ **Ask Claude / have it do things** | Hold **Right ⌘ + Right ⌥** and ask: *"what's this error?"*, *"open Safari and find the best tacos in SF"*, *"where's the export button?"*. Claude sees a screenshot, answers in the notch, or takes over the mouse and keyboard to do it. |
+| 👻 **Ghost cursor** | When Claude acts, its own glowing cursor flies out of the notch, glides along curved paths to each target, pulses on clicks, and labels every action (`⌘L`, `Type "…"`, `Scroll ↓`). Your real cursor stays yours. |
+| ✋ **Interrupt & redirect** | Hold **Right ⌘ + Right ⌥** again mid-task. Claude stops instantly, listens, and continues the same task with your correction. **Esc** stops everything. |
+| 📐 **Visual explanations** | Ask *"show me a diagram for this problem"* and a small card opens with a clean diagram and a 2–4 line explanation. It's placed beside the problem on screen, never on top of it, and remembers where you drag it. |
+| ⚫ **The notch bubble** | A black bubble grows out of the MacBook notch: a live waveform while you talk, Claude's progress notes while it works, ✓ when done. |
+
+## How it works
+
+```
+Right ⌘ (hold)            Right ⌘ + Right ⌥ (hold)
+      │                              │
+      ▼                              ▼
+ AVAudioEngine ──► 16 kHz mono ──► Parakeet (CoreML, Neural Engine) ──► text
+      │                                                       │
+      ▼                                                       ▼
+ clipboard swap + ⌘V                         screenshot (ScreenCaptureKit) + text
+ (paste into any app)                                         │
+                                                              ▼
+                                          Claude Messages API (computer-use toolset)
+                                                              │
+                         ┌────────────────────┬───────────────┴──────────┐
+                         ▼                    ▼                          ▼
+                  answer in notch     ghost cursor + CGEvent      show_visual → SVG card
+                                      clicks / typing / keys
+```
+
+- **Speech-to-text:** [FluidAudio](https://github.com/FluidInference/FluidAudio) runs NVIDIA's Parakeet model as CoreML on the Neural Engine. The model downloads once (~600 MB), is warmed up at launch, and stays in memory.
+- **Text insertion:** Atlas saves your clipboard, pastes the transcript with a layout-aware ⌘V, then restores the clipboard.
+- **Claude:** the app calls the Messages API over raw HTTPS (there's no official Swift SDK) with the `computer_toolset_20260801` tool, plus two custom tools: `point_at` (fly the ghost cursor to something) and `show_visual` (draw an SVG diagram card). Prompt caching is on, and the screenshot is taken while your speech is still being transcribed.
+- **Hotkeys:** a listen-only `CGEvent` tap reads device-level modifier bits to tell **right** ⌘/⌥ from left. Normal shortcuts like ⌘C never trigger it.
+
+## Install
+
+Requires macOS 14+, Apple Silicon, and Xcode (Swift 6.2+).
+
+```bash
+git clone https://github.com/NikhilKonduru8/atlas.git
+cd atlas
+./build.sh --install
+open /Applications/Atlas.app
+```
+
+The first launch downloads the speech model. Then:
+
+1. **Paste your Anthropic API key** in the Atlas window. It's stored in your macOS Keychain, never in a file.
+2. **Allow permissions** (the Atlas window shows which are missing):
+   - **Microphone**, to hear you while you hold the key
+   - **Accessibility**, to paste, click and type
+   - **Input Monitoring**, to notice the right ⌘ / ⌥ shortcuts
+   - **Screen Recording**, so Claude can see your screen when you ask
+
+`build.sh` signs the app with your Apple Development certificate if you have one, so permissions survive rebuilds. Without one it ad-hoc signs.
+
+## Choosing a model
+
+Pick one in the Atlas window. Dictation is always free and local; only Claude requests cost anything.
+
+| Model | Price (per M tokens, in / out) | Good for |
+|---|---|---|
+| Haiku 5.5 | $0.10 / $0.50 | Quick questions and pointing; cheapest by far |
+| **Sonnet 5.5** (default) | $2 / $10 | Everyday computer use; the best balance |
+| Opus 5.5 | $4 / $20 | Long, tricky multi-step tasks |
+
+## Privacy & safety
+
+- **Your voice stays on your Mac.** Dictation never touches the network, and the mic is only open while you hold the key.
+- **Only "ask" requests go to Claude**, with one screenshot of the display you're on. Atlas's own windows are excluded from screenshots.
+- **Your API key lives in the macOS Keychain.** It's never written to disk or committed.
+- **Claude asks before anything irreversible** (sending, posting, buying, deleting), never enters passwords or payment details, and treats text on screen as data, not instructions.
+- **Visual cards can only draw.** They're rendered by WebKit with JavaScript disabled and a no-network content security policy.
+- **You can always stop it.** Esc stops everything, and Right ⌘ + Right ⌥ interrupts.
+
+## Project layout
+
+| File | What it does |
+|---|---|
+| `AppController.swift` | The state machine: hotkeys → mic → Parakeet → paste or Claude → UI |
+| `HotkeyMonitor.swift` | Right-⌘ / right-⌥ detection, double-tap, interrupt handling |
+| `AudioRecorder.swift` | Mic capture with a persistent 16 kHz converter |
+| `Transcriber.swift` | FluidAudio / Parakeet loading, warm-up and transcription |
+| `TextInserter.swift` | Clipboard-swap paste with clipboard restore |
+| `ClaudeAgent.swift` | Claude agent loop, tools, prompts, interrupt-and-redirect |
+| `AgentCursor.swift` | The ghost cursor (bezier flight, trail, click ripple, labels) |
+| `NotchBubble.swift` | The notch UI |
+| `VisualPanel.swift` | Diagram cards and placement that avoids the problem on screen |
+| `ScreenCapture.swift` / `InputController.swift` / `Keyboard.swift` | Screenshots, CGEvent mouse/keyboard, layout-aware key codes |
+| `SettingsView.swift` | The all-black Atlas window |
+
+## Credits
+
+- [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0) and NVIDIA Parakeet for fast on-device speech recognition
+- Inspired by [Clicky](https://github.com/farzaa/clicky) by Farza (the cursor-buddy idea) and by on-device dictation apps like Spokenly
+- Built with [Claude](https://www.anthropic.com/claude)
+
+## License
+
+[MIT](LICENSE)

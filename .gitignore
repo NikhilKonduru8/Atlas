@@ -1,0 +1,24 @@
+# Build output
+.build/
+build/
+*.app
+DerivedData/
+.swiftpm/
+
+# Private notes (not published)
+notes/
+
+# Secrets — Atlas keeps the API key in the macOS Keychain; never commit these
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.mobileprovision
+
+# macOS / editors
+.DS_Store
+*.xcuserstate
+xcuserdata/
+.vscode/
+.idea/
