@@ -56,8 +56,8 @@ Right ⌘ (hold)            Right ⌘ + Right ⌥ (hold)
 Requires macOS 14+, Apple Silicon, and Xcode (Swift 6.2+).
 
 ```bash
-git clone https://github.com/NikhilKonduru8/atlas.git
-cd atlas
+git clone https://github.com/NikhilKonduru8/Atlas.git
+cd Atlas
 ./build.sh --install
 open /Applications/Atlas.app
 ```
