@@ -51,6 +51,10 @@ final class ClaudeCodeMonitor: ObservableObject {
 
     private var directorySource: DispatchSourceFileSystemObject?
     private var pollTimer: Timer?
+    /// When you've been looking at a finished session's app since (it clears after `seenClearDelay`).
+    private var seenSince: [String: Date] = [:]
+    private static let seenClearDelay: TimeInterval = 10
+    private static let claudeAppID = "com.anthropic.claudefordesktop"
 
     // MARK: Lifecycle
 
@@ -171,10 +175,11 @@ final class ClaudeCodeMonitor: ObservableObject {
             source.resume()
             directorySource = source
         }
-        // Safety net (and cleanup of stale sessions) in case a file event is missed.
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        // Safety net for missed file events, plus housekeeping, once a second.
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.drainEvents()
+                self?.clearFinishedSessionsYouCanSee()
                 self?.expireOldSessions()
             }
         }
@@ -228,6 +233,28 @@ final class ClaudeCodeMonitor: ObservableObject {
             sessions[id] = nil
         default:
             break
+        }
+    }
+
+    /// If a session is done and you're already in the app it ran in, you can see it's done there:
+    /// clear it from the notch after 10 seconds. Switching away before then keeps it.
+    private func clearFinishedSessionsYouCanSee() {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let now = Date()
+        for (id, session) in sessions {
+            // "Looking at it" = the app the prompt came from, or the Claude app itself.
+            let watchingApps = Set([session.hostBundleID, Self.claudeAppID].compactMap { $0 })
+            guard session.state == .done || session.state == .failed,
+                  let front, watchingApps.contains(front) else {
+                seenSince[id] = nil
+                continue
+            }
+            let since = seenSince[id] ?? now
+            seenSince[id] = since
+            if now.timeIntervalSince(since) >= Self.seenClearDelay {
+                sessions[id] = nil
+                seenSince[id] = nil
+            }
         }
     }
 
