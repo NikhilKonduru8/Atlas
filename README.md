@@ -5,7 +5,7 @@
 <h1 align="center">Atlas</h1>
 
 <p align="center">
-  <b>Talk to your Mac.</b> On-device dictation into any app, plus a Claude-powered assistant that can see your screen, point at things, draw diagrams, and drive your computer, all from a notch that comes alive.
+  <b>Your Mac toolbox, living in the notch.</b> <b>Wispr</b>: on-device dictation into any app, plus a Claude-powered assistant that sees your screen, points at things, draws diagrams and drives your computer. <b>Claude Code Notch</b>: see when Claude Code is working or done, right in your notch.
 </p>
 
 <p align="center">
@@ -16,6 +16,10 @@
 
 ## What it does
 
+Atlas is a set of tools in one app, each with its own page in the Atlas window's sidebar.
+
+### Wispr: dictation + Claude on your screen
+
 | | |
 |---|---|
 | 🎙️ **Dictate anywhere** | Hold **Right ⌘**, talk, let go. Your words are transcribed **on-device** by NVIDIA Parakeet running on the Apple Neural Engine and pasted where your cursor is. It's free, works offline, and takes about 0.1 s to transcribe a sentence. |
@@ -25,6 +29,17 @@
 | ✋ **Interrupt & redirect** | Hold **Right ⌘ + Right ⌥** again mid-task. Claude stops instantly, listens, and continues the same task with your correction. **Esc** stops everything. |
 | 📐 **Visual explanations** | Ask *"show me a diagram for this problem"* and a small card opens with a clean diagram and a 2–4 line explanation. It's placed beside the problem on screen, never on top of it, and remembers where you drag it. |
 | ⚫ **The notch bubble** | A black bubble grows out of the MacBook notch: a live waveform while you talk, Claude's progress notes while it works, ✓ when done. |
+
+### Claude Code Notch
+
+| | |
+|---|---|
+| ⏱️ **Working** | A tiny orange Claude critter scurries in the notch next to a live timer while Claude Code runs. |
+| ❗ **Needs you** | It turns to an orange **!** when Claude is waiting for your permission. |
+| ✅ **Done** | A chime, a quick "Claude finished" flash, then a green ✓ with the total time. |
+| 👆 **Click** | Jump straight back to the app the session is in (Terminal, the Claude app, your IDE). Hover for the project name. |
+
+Turn it on in **Atlas → Claude Code Notch**. Atlas adds a few hooks to `~/.claude/settings.json` next to any you already have (it never edits those, and keeps a backup). The hooks just drop tiny event files in `~/.atlas/` for Atlas to read. Nothing is sent anywhere, and Claude's behavior doesn't change. Switching it off removes the hooks.
 
 ## How it works
 

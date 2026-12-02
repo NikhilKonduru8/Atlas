@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(statusLineItem)
         menu.addItem(.separator())
 
+        menu.addItem(NSMenuItem.sectionHeader(title: "Wispr"))
         let dictateHint = NSMenuItem(title: "Hold right ⌘: dictate into any app", action: nil, keyEquivalent: "")
         dictateHint.isEnabled = false
         menu.addItem(dictateHint)
@@ -99,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let newChat = NSMenuItem(title: "Forget Conversation", action: #selector(resetConversation), keyEquivalent: "")
         newChat.target = self
         menu.addItem(newChat)
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "Open Atlas…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(NSMenuItem(title: "Quit Atlas", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -113,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 500, height: 700),
+                contentRect: NSRect(x: 0, y: 0, width: 840, height: 640),
                 styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false

@@ -25,8 +25,19 @@ enum BubblePhase: Equatable {
     }
 }
 
+/// What the notch shows for Claude Code when nothing else is happening.
+struct ClaudeNotchStatus: Equatable {
+    var state: ClaudeCodeMonitor.Session.State
+    var project: String
+    var startedAt: Date
+    var finishedAt: Date?
+    var count: Int
+}
+
 final class BubbleModel: ObservableObject {
     @Published var phase: BubblePhase = .hidden
+    @Published var claude: ClaudeNotchStatus?
+    @Published var claudeHovering = false
     @Published var levels: [Float] = Array(repeating: 0, count: 6)
     @Published var notchWidth: CGFloat = 185
     @Published var notchHeight: CGFloat = 32
@@ -52,6 +63,48 @@ final class NotchBubbleController {
     private let panel: NSPanel
     private var hideGeneration = 0
     private static let canvasSize = NSSize(width: 640, height: 320)
+    private var screenFrame: NSRect = .zero
+
+    /// Invisible, clickable strip over the notch wings — exists only while Claude status shows.
+    private lazy var hitPanel: NSPanel = {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = NSColor.black.withAlphaComponent(0.01) // ~invisible but still receives clicks
+        panel.hasShadow = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        let view = NotchHitView()
+        view.onClick = { [weak self] in self?.onClaudeClick?() }
+        view.onHover = { [weak self] inside in
+            guard let self else { return }
+            self.model.claudeHovering = inside
+            self.layoutHitPanel()
+        }
+        panel.contentView = view
+        return panel
+    }()
+
+    var onClaudeClick: (() -> Void)?
+
+    /// Shows/updates the Claude Code status in the notch (nil hides it).
+    func setClaudeStatus(_ status: ClaudeNotchStatus?) {
+        model.claude = status
+        if status == nil { model.claudeHovering = false }
+        layoutHitPanel()
+    }
+
+    private func layoutHitPanel() {
+        guard model.claude != nil else {
+            hitPanel.orderOut(nil)
+            return
+        }
+        let width = model.notchWidth + NotchBubbleView.claudeWingWidth * 2 + 16
+        let height = model.notchHeight + (model.claudeHovering ? 36 : 0)
+        let frame = NSRect(x: screenFrame.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
+        hitPanel.setFrame(frame, display: false)
+        hitPanel.orderFrontRegardless()
+    }
 
     init() {
         panel = NSPanel(
@@ -117,6 +170,8 @@ final class NotchBubbleController {
             model.notchHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
         }
 
+        screenFrame = screen.frame
+        layoutHitPanel()
         let size = Self.canvasSize
         panel.setFrame(
             NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
@@ -132,6 +187,7 @@ struct NotchBubbleView: View {
     @ObservedObject var model: BubbleModel
 
     private let wingWidth: CGFloat = 52
+    static let claudeWingWidth: CGFloat = 62
 
     var body: some View {
         VStack(spacing: 0) {
@@ -142,9 +198,23 @@ struct NotchBubbleView: View {
     }
 
     private var isHidden: Bool { model.phase == .hidden }
+    /// Nothing else is going on and a Claude Code session is worth showing.
+    private var showsClaude: Bool { isHidden && model.claude != nil }
+    /// Fully collapsed into the notch.
+    private var isCollapsed: Bool { isHidden && !showsClaude }
+
+    private var detailText: String? {
+        if let text = model.phase.detailText { return text }
+        guard showsClaude, model.claudeHovering, let claude = model.claude else { return nil }
+        return ClaudeStatusText.detail(claude)
+    }
 
     private var bubbleWidth: CGFloat {
-        if isHidden { return model.notchWidth }
+        if isCollapsed { return model.notchWidth }
+        if showsClaude {
+            let compact = model.notchWidth + Self.claudeWingWidth * 2 + 16
+            return model.claudeHovering ? max(compact, 360) : compact
+        }
         let compact = model.notchWidth + wingWidth * 2 + 16
         return model.phase.detailText == nil ? compact : max(compact, 400)
     }
@@ -152,15 +222,15 @@ struct NotchBubbleView: View {
     private var bubble: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                leftWing.frame(width: wingWidth, alignment: .leading)
+                leftWing.frame(width: showsClaude ? Self.claudeWingWidth : wingWidth, alignment: .leading)
                 Spacer(minLength: 0) // the camera housing sits here
-                rightWing.frame(width: wingWidth, alignment: .trailing)
+                rightWing.frame(width: showsClaude ? Self.claudeWingWidth : wingWidth, alignment: .trailing)
             }
             .padding(.horizontal, 8)
             .frame(height: model.notchHeight)
-            .opacity(isHidden ? 0 : 1)
+            .opacity(isCollapsed ? 0 : 1)
 
-            if let text = model.phase.detailText {
+            if let text = detailText {
                 Text(text)
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(.white.opacity(0.88))
@@ -178,14 +248,16 @@ struct NotchBubbleView: View {
         }
         .frame(width: bubbleWidth)
         .background(
-            NotchShape(bottomRadius: model.phase.detailText == nil ? 14 : 22)
+            NotchShape(bottomRadius: detailText == nil ? 14 : 22)
                 .fill(Color.black)
-                .shadow(color: .black.opacity(isHidden ? 0 : 0.5), radius: 14, y: 6)
+                .shadow(color: .black.opacity(isCollapsed ? 0 : 0.5), radius: 14, y: 6)
         )
-        .clipShape(NotchShape(bottomRadius: model.phase.detailText == nil ? 14 : 22))
+        .clipShape(NotchShape(bottomRadius: detailText == nil ? 14 : 22))
         // On a screen without a notch, there's no hardware to hide behind: fade instead.
-        .opacity(isHidden && !model.hasNotch ? 0 : 1)
+        .opacity(isCollapsed && !model.hasNotch ? 0 : 1)
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.phase)
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.claude)
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: model.claudeHovering)
         .animation(.easeOut(duration: 0.08), value: model.levels)
     }
 
@@ -214,7 +286,9 @@ struct NotchBubbleView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.yellow)
         case .hidden:
-            EmptyView()
+            if let claude = model.claude {
+                ClaudeCritter(scurrying: claude.state == .running)
+            }
         }
     }
 
@@ -224,6 +298,10 @@ struct NotchBubbleView: View {
             WaveformBars(levels: model.levels)
         case .working:
             SpinnerArc()
+        case .hidden:
+            if let claude = model.claude {
+                ClaudeStatusBadge(status: claude)
+            }
         default:
             EmptyView()
         }

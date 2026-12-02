@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Combine
 
 /// Central state machine: hotkeys → mic → local Parakeet → (paste | Claude agent) → notch bubble.
 @MainActor
@@ -14,6 +15,8 @@ final class AppController: ObservableObject {
     let bubble = NotchBubbleController()
     let cursor = AgentCursorController()
     let visuals = VisualPanelController()
+    let claudeMonitor = ClaudeCodeMonitor()
+    private var claudeMonitorSubscription: AnyCancellable?
     private let hotkeys = HotkeyMonitor()
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -71,6 +74,7 @@ final class AppController: ObservableObject {
         // Always register for Input Monitoring so Atlas shows up in that list.
         if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
         installHotkeysWhenPermitted()
+        startClaudeCodeMonitor()
         loadSpeechModel()
         setStatus("Loading speech model…")
     }
@@ -124,6 +128,42 @@ final class AppController: ObservableObject {
     func resetConversation() {
         agent.resetConversation()
         bubble.flash(.done(text: "Starting fresh."), seconds: 1.2)
+    }
+
+    // MARK: Claude Code in the notch
+
+    private func startClaudeCodeMonitor() {
+        claudeMonitorSubscription = claudeMonitor.$sessions
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                // Read through the monitor once its published value has landed.
+                DispatchQueue.main.async { self.refreshClaudeNotch() }
+            }
+        claudeMonitor.onFinished = { [weak self] session in
+            guard let self else { return }
+            if ClaudeCodeMonitor.soundEnabled { NSSound(named: session.state == .done ? "Glass" : "Basso")?.play() }
+            // A noticeable moment, unless you're mid-dictation or Claude mode is using the bubble.
+            if self.recordingMode == nil && self.workTask == nil {
+                let took = ClaudeStatusText.clock((session.finishedAt ?? .now).timeIntervalSince(session.startedAt))
+                self.bubble.flash(session.state == .done
+                                  ? .done(text: "Claude finished in \(session.project) · \(took)")
+                                  : .error(text: "Claude stopped with an error in \(session.project)"),
+                                  seconds: 3)
+            }
+        }
+        bubble.onClaudeClick = { [weak self] in self?.claudeMonitor.openPrimary() }
+        claudeMonitor.start()
+    }
+
+    private func refreshClaudeNotch() {
+        guard let primary = claudeMonitor.primary else {
+            bubble.setClaudeStatus(nil)
+            return
+        }
+        bubble.setClaudeStatus(ClaudeNotchStatus(state: primary.state, project: primary.project,
+                                                 startedAt: primary.startedAt, finishedAt: primary.finishedAt,
+                                                 count: claudeMonitor.activeCount))
     }
 
     // MARK: Recording
