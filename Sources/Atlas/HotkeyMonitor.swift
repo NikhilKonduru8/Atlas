@@ -16,6 +16,9 @@ final class HotkeyMonitor {
     var onHeldKeyInterrupted: (() -> Void)?
     var onEscape: (() -> Void)?
     var onDoubleTap: (() -> Void)?
+    /// Option + Shift pressed together and released, with no other key in between.
+    var onOptionShiftTap: (() -> Void)?
+    private var optionShiftArmedAt: Date?
     var onHandsFreeStop: (() -> Void)?
 
     private(set) var isRunning = false
@@ -75,7 +78,9 @@ final class HotkeyMonitor {
         switch type {
         case .flagsChanged:
             updateHoldState(from: event.flags)
+            updateOptionShift(from: event.flags)
         case .keyDown:
+            optionShiftArmedAt = nil // ⌥⇧ + a key is a normal shortcut / special character
             if event.getIntegerValueField(.keyboardEventKeycode) == Self.escapeKeyCode {
                 onEscape?()
             } else if holdState != .none {
@@ -121,6 +126,20 @@ final class HotkeyMonitor {
             return
         }
         setHoldState(desired, interrupted: false)
+    }
+
+    private func updateOptionShift(from flags: CGEventFlags) {
+        let option = flags.contains(.maskAlternate), shift = flags.contains(.maskShift)
+        let other = flags.contains(.maskCommand) || flags.contains(.maskControl)
+        if option && shift && !other {
+            if optionShiftArmedAt == nil { optionShiftArmedAt = Date() }
+        } else if other {
+            optionShiftArmedAt = nil
+        } else if !option && !shift {
+            // Both released: a quick, clean tap triggers Text Actions.
+            if let armed = optionShiftArmedAt, Date().timeIntervalSince(armed) < 1.0 { onOptionShiftTap?() }
+            optionShiftArmedAt = nil
+        }
     }
 
     private func setHoldState(_ newState: HoldState, interrupted: Bool) {

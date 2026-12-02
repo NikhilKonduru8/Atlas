@@ -9,8 +9,8 @@ import Foundation
 @MainActor
 final class ClaudeAgent {
     /// Sonnet 5.5: strong at computer use at half Opus's price. Haiku 5.5 / Opus 5.5 are selectable.
-    static let defaultModel = "claude-sonnet-5-5"
-    static let haikuModel = "claude-haiku-5-5"
+    nonisolated static let defaultModel = "claude-sonnet-5-5"
+    nonisolated static let haikuModel = "claude-haiku-5-5"
     static let followUpWindow: TimeInterval = 180
     static let maxSteps = 25
 

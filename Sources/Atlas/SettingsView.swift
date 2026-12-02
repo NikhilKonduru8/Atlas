@@ -14,7 +14,7 @@ enum Theme {
 // MARK: - Atlas window (sidebar of tools)
 
 enum AtlasSection: String, CaseIterable, Identifiable {
-    case wispr, claudeNotch, general
+    case wispr, claudeNotch, shelf, textActions, general
     var id: String { rawValue }
 }
 
@@ -32,6 +32,8 @@ struct SettingsView: View {
                     switch AtlasSection(rawValue: selection) ?? .wispr {
                     case .wispr: WisprPage(controller: controller)
                     case .claudeNotch: ClaudeNotchPage(monitor: controller.claudeMonitor)
+                    case .shelf: ShelfPage(shelf: controller.shelf)
+                    case .textActions: TextActionsPage()
                     case .general: GeneralPage(controller: controller)
                     }
                 }
@@ -82,6 +84,13 @@ struct AtlasSidebar: View {
                         isSelected: selection == AtlasSection.claudeNotch.rawValue) {
                 ClaudeCritter(scurrying: false).scaleEffect(0.85)
             } action: { selection = AtlasSection.claudeNotch.rawValue }
+            SidebarItem(title: "Shelf", subtitle: "Clipboard & files", isSelected: selection == AtlasSection.shelf.rawValue) {
+                Image(systemName: "tray.full").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            } action: { selection = AtlasSection.shelf.rawValue }
+            SidebarItem(title: "Text Actions", subtitle: "Explain, rewrite, translate",
+                        isSelected: selection == AtlasSection.textActions.rawValue) {
+                Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            } action: { selection = AtlasSection.textActions.rawValue }
 
             Spacer()
 
@@ -186,6 +195,7 @@ struct PageHeader<Icon: View>: View {
 
 struct WisprPage: View {
     @ObservedObject var controller: AppController
+    @AppStorage("wisprTab") private var tab = "overview"
     @State private var apiKeyDraft = ""
     @State private var hasSavedKey = Keychain.loadAPIKey() != nil
     @State private var justSaved = false
@@ -198,6 +208,21 @@ struct WisprPage: View {
                        trailing: AnyView(ModelBadge(status: controller.speechModelStatus))) {
                 Image(systemName: "waveform").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
             }
+
+            SegmentedPills(options: [("overview", "Overview"), ("history", "History"), ("dictionary", "Dictionary")],
+                           selection: $tab)
+                .frame(width: 360)
+
+            switch tab {
+            case "history": HistoryPanel(history: controller.history)
+            case "dictionary": DictionaryPanel(dictionary: controller.dictionary)
+            default: overview
+            }
+        }
+    }
+
+    @ViewBuilder private var overview: some View {
+        VStack(alignment: .leading, spacing: 18) {
 
             Card(title: "Shortcuts") {
                 ShortcutRow(title: "Dictate", detail: "hold") { Keycap("right ⌘") }
@@ -288,6 +313,20 @@ struct ClaudeNotchPage: View {
 
             ClaudeCodeCard(monitor: monitor)
 
+            Card(title: "Today") {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ClaudeStatusText.clock(monitor.todaySeconds))
+                            .font(.system(size: 26, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Theme.text)
+                        Text("Claude Code worked for you today").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                    }
+                    Spacer()
+                }
+                Divider().overlay(Theme.hairline)
+                ApprovalsToggle(monitor: monitor)
+            }
+
             Card(title: "What you'll see") {
                 NotchPreviewRow(label: "Working", detail: "live timer") {
                     ClaudeCritter(scurrying: true)
@@ -377,6 +416,10 @@ struct GeneralPage: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.secondary)
                 }
+            }
+
+            Card(title: "Look") {
+                NotchGlowRow()
             }
 
             Card(title: "About") {
@@ -677,5 +720,334 @@ struct BlackSwitch: View {
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: isOn)
+    }
+}
+
+
+// MARK: - Wispr: history & dictionary
+
+struct HistoryPanel: View {
+    @ObservedObject var history: DictationHistory
+    @AppStorage(DictationHistory.enabledKey) private var enabled = true
+    @State private var query = ""
+    @State private var copiedID: UUID?
+
+    private var results: [DictationHistory.Entry] {
+        query.isEmpty ? history.entries : history.entries.filter { $0.text.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Card(title: "History") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep dictation history").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                        Text("Stored only on this Mac. \(history.entries.count) saved.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                    }
+                    Spacer()
+                    if !history.entries.isEmpty {
+                        PillButton(title: "Clear all", primary: false) { history.clear() }
+                    }
+                    BlackSwitch(isOn: $enabled)
+                }
+                TextField("", text: $query, prompt: Text("Search what you said…").foregroundColor(Theme.tertiary))
+                    .modifier(BlackField())
+            }
+
+            if results.isEmpty {
+                Text(history.entries.isEmpty ? "Nothing yet. Hold right ⌘ and talk." : "No matches.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.tertiary).padding(.horizontal, 4)
+            }
+            ForEach(results.prefix(150)) { entry in
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.text).font(.system(size: 13)).foregroundStyle(Theme.text.opacity(0.92))
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Text("\(entry.date.formatted(date: .abbreviated, time: .shortened))\(entry.appName.map { " · \($0)" } ?? "")")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.tertiary)
+                    }
+                    Spacer(minLength: 8)
+                    PillButton(title: copiedID == entry.id ? "Copied" : "Copy", primary: false) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.text, forType: .string)
+                        copiedID = entry.id
+                    }
+                    Button { history.delete(entry) } label: {
+                        Image(systemName: "trash").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 7)
+                }
+                .padding(12)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+            }
+        }
+    }
+}
+
+struct DictionaryPanel: View {
+    @ObservedObject var dictionary: PersonalDictionary
+    @State private var newWord = ""
+    @State private var heard = ""
+    @State private var write = ""
+    @State private var testInput = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Card(title: "Your words") {
+                Text("Names and jargon Wispr should spell your way. Close misses are corrected automatically (\"atlass\" → \"Atlas\").")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    TextField("", text: $newWord, prompt: Text("e.g. Supabase").foregroundColor(Theme.tertiary))
+                        .modifier(BlackField())
+                        .onSubmit(addWord)
+                    PillButton(title: "Add", primary: true, action: addWord)
+                }
+                if !dictionary.words.isEmpty {
+                    FlowChips(items: dictionary.words) { word in dictionary.words.removeAll { $0 == word } }
+                }
+            }
+
+            Card(title: "Fixes") {
+                Text("Exact replacements for things Wispr keeps getting wrong.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                HStack(spacing: 8) {
+                    TextField("", text: $heard, prompt: Text("When I say…").foregroundColor(Theme.tertiary)).modifier(BlackField())
+                    Image(systemName: "arrow.right").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                    TextField("", text: $write, prompt: Text("Write…").foregroundColor(Theme.tertiary)).modifier(BlackField())
+                    PillButton(title: "Add", primary: true, action: addFix)
+                }
+                ForEach(dictionary.fixes) { fix in
+                    HStack {
+                        Text(fix.heard).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.secondary)
+                        Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Theme.tertiary)
+                        Text(fix.write).font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Button { dictionary.fixes.removeAll { $0.id == fix.id } } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Card(title: "Try it") {
+                TextField("", text: $testInput, prompt: Text("Type a sentence to see how Wispr would fix it").foregroundColor(Theme.tertiary))
+                    .modifier(BlackField())
+                if !testInput.isEmpty {
+                    Text(dictionary.apply(to: testInput)).font(.system(size: 13)).foregroundStyle(Theme.good)
+                }
+            }
+        }
+    }
+
+    private func addWord() {
+        let word = newWord.trimmingCharacters(in: .whitespaces)
+        guard !word.isEmpty, !dictionary.words.contains(word) else { return }
+        dictionary.words.append(word)
+        newWord = ""
+    }
+
+    private func addFix() {
+        let h = heard.trimmingCharacters(in: .whitespaces), w = write.trimmingCharacters(in: .whitespaces)
+        guard !h.isEmpty, !w.isEmpty else { return }
+        dictionary.fixes.append(PersonalDictionary.Fix(heard: h, write: w))
+        heard = ""; write = ""
+    }
+}
+
+/// Removable chips that wrap onto new lines.
+struct FlowChips: View {
+    let items: [String]
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(items, id: \.self) { item in
+                HStack(spacing: 5) {
+                    Text(item).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    Button { onRemove(item) } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            }
+        }
+    }
+}
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 400
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x + size.width > width, x > 0 { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: width, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x + size.width > bounds.maxX, x > bounds.minX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+// MARK: - Claude Code: approvals toggle
+
+struct ApprovalsToggle: View {
+    @ObservedObject var monitor: ClaudeCodeMonitor
+    @AppStorage(ClaudeCodeMonitor.approvalKey) private var approvals = true
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Allow / Deny from the notch").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text("Permission requests drop down from the notch for \(Int(ClaudeCodeMonitor.notchApprovalWindow))s, then Claude's own prompt takes over.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            BlackSwitch(isOn: Binding(get: { approvals }, set: { value in
+                approvals = value
+                monitor.refreshHooks()
+            }))
+        }
+    }
+}
+
+// MARK: - Shelf page
+
+struct ShelfPage: View {
+    let shelf: NotchShelfController
+    @AppStorage(NotchShelfController.enabledKey) private var enabled = true
+    @AppStorage(ClipboardHistory.enabledKey) private var clipboardEnabled = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            PageHeader(title: "Shelf", subtitle: "Hover the notch for your recent copies and parked files.") {
+                Image(systemName: "tray.full").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            Card(title: "Shelf") {
+                toggleRow("Open the shelf when I hover the notch", "Also opens when you drag files onto the notch.", $enabled)
+                Divider().overlay(Theme.hairline)
+                toggleRow("Clipboard history", "Your last 20 copies, in memory only (gone when Atlas quits). Skips passwords from password managers.",
+                          $clipboardEnabled)
+                Divider().overlay(Theme.hairline)
+                HStack(spacing: 8) {
+                    Spacer()
+                    PillButton(title: "Clear clipboard history", primary: false) { shelf.clipboard.clear() }
+                    PillButton(title: "Clear files", primary: false) { shelf.files.clear() }
+                }
+            }
+            Card(title: "How it works") {
+                bullet("Hover the notch → the shelf drops down. Click an item to copy it again.")
+                bullet("Drag files onto the notch to park them; drag them back out into any app or folder.")
+                bullet("Double-click a parked file to show it in Finder. Parked files are links, not copies.")
+            }
+        }
+    }
+
+    private func toggleRow(_ title: String, _ detail: String, _ binding: Binding<Bool>) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text(detail).font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 12)
+            BlackSwitch(isOn: binding)
+        }
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Circle().fill(Theme.secondary).frame(width: 4, height: 4).padding(.top, 6)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - Text Actions page
+
+struct TextActionsPage: View {
+    @AppStorage(TextActionsController.enabledKey) private var enabled = true
+    @AppStorage(TextActionsController.languageKey) private var language = "English"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            PageHeader(title: "Text Actions", subtitle: "Select text anywhere, tap ⌥⇧, and explain, rewrite or translate it.") {
+                Image(systemName: "text.cursor").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            Card(title: "Text Actions") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Text Actions").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                        HStack(spacing: 6) {
+                            Text("Select text, then tap").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                            Keycap("⌥ option"); Keycap("⇧ shift")
+                        }
+                    }
+                    Spacer()
+                    BlackSwitch(isOn: $enabled)
+                }
+                Divider().overlay(Theme.hairline)
+                VStack(alignment: .leading, spacing: 8) {
+                    FieldLabel("Translate into")
+                    SegmentedPills(options: [("English", "English"), ("Spanish", "Spanish"), ("French", "French"),
+                                             ("Hindi", "Hindi"), ("Telugu", "Telugu")], selection: $language)
+                }
+            }
+            Card(title: "Actions") {
+                actionRow("text.magnifyingglass", "Explain", "What it means, in a few short lines.")
+                Divider().overlay(Theme.hairline)
+                actionRow("pencil.line", "Rewrite", "Clearer wording, same meaning. Replace your selection in one click.")
+                Divider().overlay(Theme.hairline)
+                actionRow("character.bubble", "Translate", "Into the language above. Replace in one click.")
+                Divider().overlay(Theme.hairline)
+                actionRow("sparkle", "Ask…", "Type anything: \"make it shorter\", \"turn into bullets\", \"is this correct?\"")
+            }
+            Text("Your selection is read on this Mac and only sent to Claude when you pick an action. Password fields are never read.")
+                .font(.system(size: 11)).foregroundStyle(Theme.tertiary).padding(.horizontal, 4)
+        }
+    }
+
+    private func actionRow(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text(detail).font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+            }
+            Spacer()
+        }
+    }
+}
+
+
+struct NotchGlowRow: View {
+    @AppStorage("notchGlow") private var glow = true
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Notch glow").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text("A thin light-blue outline around the notch so you know Atlas is running.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+            }
+            Spacer()
+            BlackSwitch(isOn: $glow)
+        }
     }
 }

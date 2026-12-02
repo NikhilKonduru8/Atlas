@@ -75,34 +75,40 @@ final class NotchBubbleController {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         let view = NotchHitView()
-        view.onClick = { [weak self] in self?.onClaudeClick?() }
-        view.onHover = { [weak self] inside in
-            guard let self else { return }
-            self.model.claudeHovering = inside
-            self.layoutHitPanel()
-        }
+        view.onClick = { [weak self] in self?.onNotchClick?() }
+        view.onHover = { [weak self] inside in self?.onNotchHover?(inside) }
+        view.onFileDragEntered = { [weak self] in self?.onFileDragEntered?() }
+        view.onFilesDropped = { [weak self] urls in self?.onFilesDropped?(urls) }
         panel.contentView = view
         return panel
     }()
 
-    var onClaudeClick: (() -> Void)?
+    /// The notch itself is a small interactive zone: hover → shelf, click → Claude session,
+    /// drop files → file shelf. It covers only the camera housing (plus the Claude wings while
+    /// they show), where there are no menu bar items.
+    var onNotchClick: (() -> Void)?
+    var onNotchHover: ((Bool) -> Void)?
+    var onFileDragEntered: (() -> Void)?
+    var onFilesDropped: (([URL]) -> Void)?
+    var notchHeight: CGFloat { model.notchHeight }
 
     /// Shows/updates the Claude Code status in the notch (nil hides it).
     func setClaudeStatus(_ status: ClaudeNotchStatus?) {
         model.claude = status
-        if status == nil { model.claudeHovering = false }
         layoutHitPanel()
     }
 
+    /// The notch area on screen (plus the Claude wings while they show), Cocoa coordinates.
+    var notchZoneRect: NSRect {
+        let width = model.claude != nil
+            ? model.notchWidth + NotchBubbleView.claudeWingWidth * 2 + 16
+            : model.notchWidth
+        let height = model.notchHeight
+        return NSRect(x: screenFrame.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
+    }
+
     private func layoutHitPanel() {
-        guard model.claude != nil else {
-            hitPanel.orderOut(nil)
-            return
-        }
-        let width = model.notchWidth + NotchBubbleView.claudeWingWidth * 2 + 16
-        let height = model.notchHeight + (model.claudeHovering ? 36 : 0)
-        let frame = NSRect(x: screenFrame.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
-        hitPanel.setFrame(frame, display: false)
+        hitPanel.setFrame(notchZoneRect, display: false)
         hitPanel.orderFrontRegardless()
     }
 
@@ -187,6 +193,7 @@ struct NotchBubbleView: View {
     @ObservedObject var model: BubbleModel
 
     private let wingWidth: CGFloat = 52
+    @AppStorage("notchGlow") private var glowEnabled = true
     static let claudeWingWidth: CGFloat = 62
 
     var body: some View {
@@ -255,6 +262,12 @@ struct NotchBubbleView: View {
         .clipShape(NotchShape(bottomRadius: detailText == nil ? 14 : 22))
         // On a screen without a notch, there's no hardware to hide behind: fade instead.
         .opacity(isCollapsed && !model.hasNotch ? 0 : 1)
+        // A thin light-blue backlight hugging the notch while Atlas runs.
+        .background(alignment: .top) {
+            if glowEnabled {
+                NotchGlow(bottomRadius: detailText == nil ? 14 : 22).padding(-1.5)
+            }
+        }
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.phase)
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: model.claude)
         .animation(.spring(response: 0.3, dampingFraction: 0.82), value: model.claudeHovering)
@@ -375,5 +388,20 @@ struct SpinnerArc: View {
             .onAppear {
                 withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { rotating = true }
             }
+    }
+}
+
+
+/// The "Atlas is running" indicator: a thin light-blue outline around the notch.
+/// Deliberately static: an endlessly repeating animation would make SwiftUI redraw the notch
+/// every frame and keep the CPU busy even when Atlas is idle.
+struct NotchGlow: View {
+    var bottomRadius: CGFloat
+
+    var body: some View {
+        // Just a thin static outline: no blur, no animation, no extra drawing buffers.
+        NotchShape(bottomRadius: bottomRadius + 1.5)
+            .stroke(atlasBlue.opacity(0.75), lineWidth: 1.2)
+            .allowsHitTesting(false)
     }
 }

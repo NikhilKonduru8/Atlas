@@ -11,6 +11,9 @@ enum TextInserter {
 
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        // Tell clipboard histories (Atlas's own shelf included) this is a temporary swap.
+        pasteboard.setString("", forType: ClipboardHistory.atlasTransientType)
+        pasteboard.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         let ourChangeCount = pasteboard.changeCount
 
         sendCommandV()

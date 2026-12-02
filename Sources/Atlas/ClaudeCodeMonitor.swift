@@ -18,10 +18,26 @@ final class ClaudeCodeMonitor: ObservableObject {
         var finishedAt: Date?
         /// The app the prompt was sent from (Terminal, Claude, VS Code…), so a click can return there.
         var hostBundleID: String?
+        /// What Claude is doing right now ("Editing AppController.swift").
+        var activity: String?
+        /// A permission request you can answer from the notch.
+        var pendingRequest: PermissionPrompt?
     }
+
+    struct PermissionPrompt: Equatable {
+        let requestID: String
+        let tool: String
+        let summary: String
+        /// The hook stops waiting for the notch after this; Claude's own prompt takes over.
+        let expiresAt: Date
+    }
+
+    enum Decision: String { case allow, deny, defer_ = "defer" }
 
     @Published private(set) var sessions: [String: Session] = [:]
     @Published private(set) var hooksInstalled = false
+    /// Seconds Claude spent working today (finished runs).
+    @Published private(set) var todaySeconds: TimeInterval = 0
 
     /// Called when a session finishes (for the chime + "Claude finished" flash).
     var onFinished: ((Session) -> Void)?
@@ -34,6 +50,11 @@ final class ClaudeCodeMonitor: ObservableObject {
     private static let home = FileManager.default.homeDirectoryForCurrentUser
     private static let atlasDir = home.appendingPathComponent(".atlas", isDirectory: true)
     private static let eventsDir = atlasDir.appendingPathComponent("claude-events", isDirectory: true)
+    private static let responsesDir = atlasDir.appendingPathComponent("claude-responses", isDirectory: true)
+    /// How long the hook waits for an Allow/Deny click before deferring to Claude's own prompt.
+    static let notchApprovalWindow: TimeInterval = 25
+    static let approvalKey = "claudeNotchApprovals"
+    static var approvalsEnabled: Bool { UserDefaults.standard.object(forKey: approvalKey) as? Bool ?? true }
     private static let scriptURL = atlasDir.appendingPathComponent("claude-hook.sh")
     private static let settingsURL = home.appendingPathComponent(".claude/settings.json")
     /// Marker used to recognize Atlas's own hook entries.
@@ -42,6 +63,7 @@ final class ClaudeCodeMonitor: ObservableObject {
     /// Hook event → what the script reports. PostToolUse clears "needs you" after you approve.
     private static let hookEvents: [(event: String, kind: String, matcher: String?)] = [
         ("UserPromptSubmit", "start", nil),
+        ("PreToolUse", "pretool", "*"),
         ("Stop", "done", nil),
         ("StopFailure", "failed", nil),
         ("PermissionRequest", "attention", "*"),
@@ -60,10 +82,16 @@ final class ClaudeCodeMonitor: ObservableObject {
 
     func start() {
         hooksInstalled = Self.hooksArePresent()
+        todaySeconds = Self.dailyTotals()[Self.todayKey] ?? 0
         if Self.isEnabled {
-            if !hooksInstalled { try? installHooks() }
+            try? installHooks() // refresh: picks up new hook events after an update
             startWatching()
         }
+    }
+
+    /// Re-writes the hook script (e.g. after toggling notch approvals).
+    func refreshHooks() {
+        if Self.isEnabled { try? installHooks() }
     }
 
     func setEnabled(_ enabled: Bool) throws {
@@ -83,14 +111,39 @@ final class ClaudeCodeMonitor: ObservableObject {
     private func installHooks() throws {
         try FileManager.default.createDirectory(at: Self.eventsDir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: Self.responsesDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.atlasDir.path)
+        let waitSteps = Int(Self.notchApprovalWindow * 5)
+        let approvals = Self.approvalsEnabled ? "1" : "0"
         let script = """
         #!/bin/sh
-        # Atlas: forwards Claude Code hook events to the Atlas notch. Prints nothing; never blocks Claude.
+        # Atlas: forwards Claude Code hook events to the Atlas notch. Prints nothing (so Claude's
+        # behavior is unchanged), except an Allow/Deny decision that YOU click in the notch.
         dir="$HOME/.atlas/claude-events"
-        mkdir -p "$dir" 2>/dev/null
-        f="$dir/$(date +%s)-$$-$1.json"
+        resp="$HOME/.atlas/claude-responses"
+        mkdir -p "$dir" "$resp" 2>/dev/null
+        id="$(date +%s)-$$"
+        f="$dir/$id-$1.json"
         cat > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" 2>/dev/null
+
+        # Permission request: wait briefly for an Allow/Deny click in the notch, only if Atlas is running.
+        if [ "$1" = "attention" ] && [ "\(approvals)" = "1" ] && pgrep -xq Atlas; then
+          answer="${resp:?}/${id:?}"
+          i=0
+          while [ $i -lt \(waitSteps) ]; do
+            if [ -f "$answer" ]; then
+              d=$(cat "$answer" 2>/dev/null); rm -f "$answer"
+              if [ "$d" = "allow" ]; then
+                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+              elif [ "$d" = "deny" ]; then
+                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the Atlas notch."}}}'
+              fi
+              exit 0
+            fi
+            sleep 0.2; i=$((i+1))
+          done
+        fi
         exit 0
 
         """
@@ -104,7 +157,7 @@ final class ClaudeCodeMonitor: ObservableObject {
                 var group: [String: Any] = ["hooks": [[
                     "type": "command",
                     "command": "\"$HOME/\(Self.marker)\" \(kind)",
-                    "timeout": 5,
+                    "timeout": kind == "attention" ? Int(Self.notchApprovalWindow) + 10 : 5,
                 ]]]
                 if let matcher { group["matcher"] = matcher }
                 groups.append(group)
@@ -180,6 +233,7 @@ final class ClaudeCodeMonitor: ObservableObject {
             MainActor.assumeIsolated {
                 self?.drainEvents()
                 self?.clearFinishedSessionsYouCanSee()
+                self?.expirePendingRequests()
                 self?.expireOldSessions()
             }
         }
@@ -201,12 +255,14 @@ final class ClaudeCodeMonitor: ObservableObject {
             defer { try? fileManager.removeItem(at: url) }
             guard let data = try? Data(contentsOf: url),
                   let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-            let kind = String(name.dropLast(5).split(separator: "-").last ?? "")
-            apply(kind: kind, payload: payload)
+            let parts = name.dropLast(5).split(separator: "-")
+            let kind = String(parts.last ?? "")
+            let requestID = parts.dropLast().joined(separator: "-") // "<time>-<pid>", the hook's answer file
+            apply(kind: kind, payload: payload, requestID: requestID)
         }
     }
 
-    private func apply(kind: String, payload: [String: Any]) {
+    private func apply(kind: String, payload: [String: Any], requestID: String) {
         guard let id = payload["session_id"] as? String else { return }
         let cwd = payload["cwd"] as? String ?? ""
         let project = URL(fileURLWithPath: cwd).lastPathComponent
@@ -219,15 +275,31 @@ final class ClaudeCodeMonitor: ObservableObject {
             let host = front == Bundle.main.bundleIdentifier ? sessions[id]?.hostBundleID : front
             sessions[id] = Session(id: id, project: project.isEmpty ? "Claude" : project, state: .running,
                                    startedAt: now, finishedAt: nil, hostBundleID: host ?? sessions[id]?.hostBundleID)
+        case "pretool":
+            if sessions[id] != nil, let tool = payload["tool_name"] as? String {
+                sessions[id]?.activity = Self.describe(tool: tool, input: payload["tool_input"] as? [String: Any] ?? [:])
+            }
         case "attention":
-            if sessions[id]?.state == .running { sessions[id]?.state = .needsYou }
+            guard sessions[id]?.state == .running || sessions[id]?.state == .needsYou else { return }
+            let tool = payload["tool_name"] as? String ?? "a tool"
+            sessions[id]?.state = .needsYou
+            sessions[id]?.pendingRequest = PermissionPrompt(
+                requestID: requestID, tool: tool,
+                summary: Self.describe(tool: tool, input: payload["tool_input"] as? [String: Any] ?? [:]),
+                expiresAt: now.addingTimeInterval(Self.notchApprovalWindow - 1))
         case "tool":
-            if sessions[id]?.state == .needsYou { sessions[id]?.state = .running }
+            if sessions[id]?.state == .needsYou {
+                sessions[id]?.state = .running
+                sessions[id]?.pendingRequest = nil
+            }
         case "done", "failed":
             guard var session = sessions[id], session.state == .running || session.state == .needsYou else { return }
             session.state = kind == "done" ? .done : .failed
             session.finishedAt = now
+            session.pendingRequest = nil
+            session.activity = nil
             sessions[id] = session
+            addToToday(now.timeIntervalSince(session.startedAt))
             onFinished?(session)
         case "end":
             sessions[id] = nil
@@ -258,6 +330,83 @@ final class ClaudeCodeMonitor: ObservableObject {
         }
     }
 
+    /// After the hook stops waiting, Claude's own prompt is in charge: drop the notch buttons.
+    private func expirePendingRequests() {
+        let now = Date()
+        for (id, session) in sessions where (session.pendingRequest?.expiresAt ?? .distantFuture) < now {
+            sessions[id]?.pendingRequest = nil
+        }
+    }
+
+    // MARK: Answering permission requests from the notch
+
+    /// Sends your Allow / Deny to the waiting hook, or ("defer") lets Claude's own prompt take over.
+    func respond(sessionID: String, decision: Decision) {
+        guard let prompt = sessions[sessionID]?.pendingRequest else { return }
+        let file = Self.responsesDir.appendingPathComponent(prompt.requestID)
+        try? decision.rawValue.write(to: file, atomically: true, encoding: .utf8)
+        sessions[sessionID]?.pendingRequest = nil
+        if decision == .defer_ {
+            openSession(sessionID)
+        } else {
+            sessions[sessionID]?.state = .running
+        }
+    }
+
+    /// The session currently asking for permission, if any.
+    var sessionNeedingApproval: Session? {
+        sessions.values.filter { $0.pendingRequest != nil }.min { $0.startedAt < $1.startedAt }
+    }
+
+    // MARK: Descriptions
+
+    /// "Editing AppController.swift", "Running swift build", …
+    static func describe(tool: String, input: [String: Any]) -> String {
+        let file = (input["file_path"] as? String ?? input["notebook_path"] as? String)
+            .map { URL(fileURLWithPath: $0).lastPathComponent }
+        switch tool {
+        case "Edit", "MultiEdit", "Write", "NotebookEdit":
+            return "Editing \(file ?? "a file")"
+        case "Read":
+            return "Reading \(file ?? "a file")"
+        case "Bash":
+            let command = (input["command"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
+            return "Running \(command.count > 48 ? String(command.prefix(48)) + "…" : command)"
+        case "Grep", "Glob":
+            return "Searching the code"
+        case "WebFetch", "WebSearch":
+            return "Browsing the web"
+        case "Task", "Agent":
+            return "Running a subagent"
+        default:
+            if tool.hasPrefix("mcp__") {
+                return "Using \(tool.split(separator: "_").filter { !$0.isEmpty }.dropFirst().first ?? "a tool")"
+            }
+            return "Using \(tool)"
+        }
+    }
+
+    // MARK: Daily total
+
+    private static let dailyKey = "claudeDailySeconds"
+    private static var todayKey: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+
+    private static func dailyTotals() -> [String: Double] {
+        UserDefaults.standard.dictionary(forKey: dailyKey) as? [String: Double] ?? [:]
+    }
+
+    private func addToToday(_ seconds: TimeInterval) {
+        var totals = Self.dailyTotals()
+        totals[Self.todayKey, default: 0] += max(0, seconds)
+        for key in totals.keys.sorted().dropLast(14) { totals[key] = nil } // keep two weeks
+        UserDefaults.standard.set(totals, forKey: Self.dailyKey)
+        todaySeconds = totals[Self.todayKey] ?? 0
+    }
+
     /// Finished sessions you never clicked fade away after 30 minutes; runs that never reported
     /// back (crash, killed terminal) after 6 hours.
     private func expireOldSessions() {
@@ -285,8 +434,13 @@ final class ClaudeCodeMonitor: ObservableObject {
 
     /// Click on the notch: go back to where that Claude session lives and clear finished ones.
     func openPrimary() {
+        openSession(primary?.id)
+        sessions = sessions.filter { $0.value.state == .running || $0.value.state == .needsYou }
+    }
+
+    func openSession(_ id: String?) {
         // Where the session lives: the app the prompt was sent from, else the Claude app.
-        let candidates = [primary?.hostBundleID, "com.anthropic.claudefordesktop"].compactMap { $0 }
+        let candidates = [id.flatMap { sessions[$0]?.hostBundleID }, Self.claudeAppID].compactMap { $0 }
         for bundleID in candidates {
             // macOS 14+ ignores NSRunningApplication.activate() from a background app, so ask
             // Launch Services to open it instead, which always brings it to the front.
@@ -297,7 +451,6 @@ final class ClaudeCodeMonitor: ObservableObject {
                 break
             }
         }
-        sessions = sessions.filter { $0.value.state == .running || $0.value.state == .needsYou }
     }
 }
 

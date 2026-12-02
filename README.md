@@ -41,6 +41,17 @@ Atlas is a set of tools in one app, each with its own page in the Atlas window's
 
 Turn it on in **Atlas → Claude Code Notch**. Atlas adds a few hooks to `~/.claude/settings.json` next to any you already have (it never edits those, and keeps a backup). The hooks just drop tiny event files in `~/.atlas/` for Atlas to read. Nothing is sent anywhere, and Claude's behavior doesn't change. Switching it off removes the hooks.
 
+### More tools
+
+| | |
+|---|---|
+| 📜 **Dictation history** | Wispr → History: search everything you've dictated, re-copy it, delete it. Stored only on your Mac; can be turned off. |
+| 📖 **Personal dictionary** | Wispr → Dictionary: your words ("Supabase", names) are spelled your way, close misses are fixed ("atlass" → "Atlas"), plus exact "heard → write" fixes. |
+| 🗂️ **Notch shelf** | Hover the notch and it grows into a shelf: your last 20 copies, including screenshots and copied files (memory only, skips password-manager secrets), and files you've parked by dragging them toward the notch. Drag them back out anywhere. |
+| 🔵 **Notch outline** | A thin light-blue outline around the notch shows Atlas is running. Static by design: Atlas idles at ~0.5% CPU and ~46 MB of memory. |
+| ✍️ **Text actions** | Select text in any app, tap **⌥ Option + ⇧ Shift** → **Explain · Rewrite · Translate · Ask anything…**. Answers open in a card with your original beside the suggestion; ask follow-ups ("shorter", "why?"), and Replace your selection in one click. |
+| 🔐 **Approve from the notch** | Claude Code permission requests drop down from the notch with **Allow / Deny**. Hover shows what Claude is doing right now, and the page shows how long it worked for you today. |
+
 ## How it works
 
 ```

@@ -62,7 +62,13 @@ final class VisualPanelController {
             context.duration = 0.15
             panel.animator().alphaValue = 0
         }, completionHandler: {
-            Task { @MainActor in panel.orderOut(nil) }
+            Task { @MainActor in
+                // Tear the web view down completely so it doesn't keep memory while hidden.
+                panel.orderOut(nil)
+                panel.contentView = nil
+                self.panel = nil
+                self.model.html = ""
+            }
         })
     }
 

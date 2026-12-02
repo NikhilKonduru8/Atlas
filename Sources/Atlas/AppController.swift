@@ -17,6 +17,14 @@ final class AppController: ObservableObject {
     let visuals = VisualPanelController()
     let claudeMonitor = ClaudeCodeMonitor()
     private var claudeMonitorSubscription: AnyCancellable?
+    let history = DictationHistory()
+    let dictionary = PersonalDictionary()
+    private(set) lazy var shelf = NotchShelfController(
+        monitor: claudeMonitor,
+        notchSize: { [weak self] in CGSize(width: self?.bubble.model.notchWidth ?? 185, height: self?.bubble.notchHeight ?? 32) },
+        notchZone: { [weak self] in self?.bubble.notchZoneRect ?? .zero }
+    )
+    let textActions = TextActionsController()
     private let hotkeys = HotkeyMonitor()
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -75,6 +83,12 @@ final class AppController: ObservableObject {
         if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
         installHotkeysWhenPermitted()
         startClaudeCodeMonitor()
+        _ = shelf // starts the clipboard history and the notch drop-downs
+        textActions.start()
+        hotkeys.onOptionShiftTap = { [weak self] in self?.textActions.trigger() }
+        textActions.onNoSelection = { [weak self] in
+            self?.bubble.flash(.error(text: "Select some text first, then tap ⌥⇧."), seconds: 1.8)
+        }
         loadSpeechModel()
         setStatus("Loading speech model…")
     }
@@ -152,7 +166,13 @@ final class AppController: ObservableObject {
                                   seconds: 3)
             }
         }
-        bubble.onClaudeClick = { [weak self] in self?.claudeMonitor.openPrimary() }
+        bubble.onNotchClick = { [weak self] in
+            guard let self else { return }
+            // Click the notch: jump to the Claude session if there is one, otherwise open the shelf.
+            if self.claudeMonitor.primary != nil { self.claudeMonitor.openPrimary() } else { self.shelf.notchClicked() }
+        }
+        bubble.onFileDragEntered = { [weak self] in self?.shelf.fileDragEntered() }
+        bubble.onFilesDropped = { [weak self] urls in self?.shelf.addDroppedFiles(urls) }
         claudeMonitor.start()
     }
 
@@ -266,7 +286,8 @@ final class AppController: ObservableObject {
 
         startWork { [weak self] in
             guard let self else { return }
-            let text = try await self.transcriber.transcribe(captured.samples, sampleRate: captured.sampleRate)
+            let heard = try await self.transcriber.transcribe(captured.samples, sampleRate: captured.sampleRate)
+            let text = self.dictionary.apply(to: heard) // your words and fixes
             try Task.checkCancellation()
             guard !text.isEmpty else {
                 if wasRedirect { self.cursor.endTask() }
@@ -275,6 +296,7 @@ final class AppController: ObservableObject {
             }
             switch mode {
             case .dictate:
+                self.history.add(text, appName: NSWorkspace.shared.frontmostApplication?.localizedName)
                 if AXIsProcessTrusted() {
                     TextInserter.paste(text)
                     self.bubble.flash(.done(text: nil), seconds: 0.7)
@@ -304,6 +326,8 @@ final class AppController: ObservableObject {
 
     private func cancelEverything() {
         visuals.close()
+        textActions.closeAll()
+        shelf.closeShelf()
         if recordingMode != nil { cancelRecording() }
         if let workTask {
             workTask.cancel()

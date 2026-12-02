@@ -20,8 +20,18 @@ struct ClaudeCritter: View {
     private static let pixel: CGFloat = 1.75
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.18)) { context in
-            let frame = scurrying ? Int(context.date.timeIntervalSinceReferenceDate / 0.18) % 2 : 0
+        // Only tick while scurrying; a standing critter is a single static drawing.
+        if scurrying {
+            TimelineView(.periodic(from: .now, by: 0.18)) { context in
+                critter(frame: Int(context.date.timeIntervalSinceReferenceDate / 0.18) % 2)
+            }
+            .frame(width: 22, height: 14)
+        } else {
+            critter(frame: 0).frame(width: 22, height: 14)
+        }
+    }
+
+    private func critter(frame: Int) -> some View {
             Canvas { canvas, _ in
                 for (y, row) in Self.rows.enumerated() {
                     for (x, character) in row.enumerated() {
@@ -38,8 +48,6 @@ struct ClaudeCritter: View {
             }
             .frame(width: 11 * Self.pixel, height: 6 * Self.pixel)
             .offset(y: scurrying && frame == 1 ? -0.6 : 0)
-        }
-        .frame(width: 22, height: 14)
     }
 }
 
@@ -114,6 +122,27 @@ enum ClaudeStatusText {
 final class NotchHitView: NSView {
     var onClick: (() -> Void)?
     var onHover: ((Bool) -> Void)?
+    var onFileDragEntered: (() -> Void)?
+    var onFilesDropped: (([URL]) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onFileDragEntered?()
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                          options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        onFilesDropped?(urls)
+        return !urls.isEmpty
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
