@@ -96,55 +96,90 @@ final class PersonalDictionary: ObservableObject {
 
 /// Pure text logic, kept separate so it's easy to reason about.
 enum DictionaryCorrector {
+    /// 1) Snap anything that looks or sounds like one of your words onto it.
+    /// 2) Apply your exact fixes last, so a fix always has the final say.
     static func correct(_ text: String, words: [String], fixes: [(heard: String, write: String)]) -> String {
-        var result = text
+        var result = applyWords(text, words: words)
         for fix in fixes where !fix.heard.trimmingCharacters(in: .whitespaces).isEmpty {
-            let pattern = "(?i)\\b" + NSRegularExpression.escapedPattern(for: fix.heard.trimmingCharacters(in: .whitespaces)) + "\\b"
+            let pattern = "(?i)(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: fix.heard.trimmingCharacters(in: .whitespaces))
+                + "(?![\\p{L}\\p{N}])"
             result = result.replacingOccurrences(of: pattern, with: NSRegularExpression.escapedTemplate(for: fix.write),
                                                  options: .regularExpression)
         }
-        let targets = words.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 3 }
-        guard !targets.isEmpty else { return result }
+        return result
+    }
 
-        // Tokenize, keeping punctuation attached so it survives replacement.
-        var tokens = result.components(separatedBy: " ")
+    private static func applyWords(_ text: String, words: [String]) -> String {
+        let targets = words.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 2 }
+        guard !targets.isEmpty else { return text }
+        var tokens = text.components(separatedBy: " ")
         var index = 0
         while index < tokens.count {
-            var replaced = false
-            // Try 3-, 2- then 1-word spans so "super base" can become "Supabase".
-            for span in stride(from: min(3, tokens.count - index), through: 1, by: -1) {
-                let slice = tokens[index..<index + span]
-                let (core, prefix, suffix) = split(slice.joined(separator: " "))
-                // Multi-word spans must match exactly ("super base" → "Supabase" only if you added
-                // that spelling); fuzzy matching is for single words so "at last" never becomes "Atlas".
-                guard !core.isEmpty, let target = bestMatch(for: core, in: targets, fuzzy: span == 1) else { continue }
+            // Longest span first: "L M A O" (4), "super bass" (2), "atlass" (1).
+            for span in stride(from: min(4, tokens.count - index), through: 1, by: -1) {
+                let (core, prefix, suffix) = split(tokens[index..<index + span].joined(separator: " "))
+                guard !core.isEmpty, let target = bestMatch(for: core, in: targets, wordCount: span) else { continue }
                 if span == 1 && core == target { break } // already right
                 tokens.replaceSubrange(index..<index + span, with: [prefix + target + suffix])
-                replaced = true
                 break
             }
             index += 1
-            _ = replaced
         }
         return tokens.joined(separator: " ")
     }
 
-    /// The dictionary word this span is a near-miss of, if any.
-    static func bestMatch(for span: String, in targets: [String], fuzzy: Bool = true) -> String? {
+    /// The dictionary word this span is (or sounds like), if any.
+    static func bestMatch(for span: String, in targets: [String], wordCount: Int = 1) -> String? {
         let heard = normalized(span)
-        guard heard.count >= 3 else { return nil }
+        guard heard.count >= 2 else { return nil }
         for target in targets {
             let wanted = normalized(target)
+            // Exact letters, ignoring case, spaces and punctuation ("L M A O" → "lmao", "LOL" → "lol").
             if heard == wanted { return target }
-            // Allow small spelling differences, scaled to word length (and never for short words).
-            guard fuzzy else { continue }
-            let allowed = wanted.count >= 8 ? 2 : (wanted.count >= 5 ? 1 : 0)
-            if allowed > 0, abs(heard.count - wanted.count) <= allowed,
-               heard.first == wanted.first, levenshtein(heard, wanted) <= allowed {
+            guard wordCount <= 2, wanted.count >= 5 else { continue }
+            // Sound-alike ("super bass" / "Superbase" → "Supabase"): only for distinctive sound keys,
+            // so everyday words ("cloud") never turn into yours ("Claude").
+            let wantedKey = soundKey(wanted)
+            if wantedKey.count >= 4, soundKey(heard) == wantedKey,
+               Double(heard.count) / Double(wanted.count) > 0.6, Double(heard.count) / Double(wanted.count) < 1.6 {
+                return target
+            }
+            // Small spelling slips in a single word ("atlass" → "Atlas").
+            guard wordCount == 1 else { continue }
+            let allowed = wanted.count >= 8 ? 2 : 1
+            if abs(heard.count - wanted.count) <= allowed, heard.first == wanted.first,
+               levenshtein(heard, wanted) <= allowed {
                 return target
             }
         }
         return nil
+    }
+
+    /// A rough "how it sounds" key: keep the first letter, drop vowels and soft letters
+    /// (h, w, y, r), merge similar consonants and repeats. "supabase", "superbass", "super base" → "spbs".
+    static func soundKey(_ letters: String) -> String {
+        guard let first = letters.first else { return "" }
+        func group(_ c: Character) -> Character {
+            switch c {
+            case "c", "k", "q": return "k"
+            case "s", "z", "x": return "s"
+            case "d", "t": return "t"
+            case "f", "v": return "f"
+            case "g", "j": return "j"
+            case "m", "n": return "n"
+            default: return c
+            }
+        }
+        var key = String(group(first))
+        var last = group(first)
+        for character in letters.dropFirst() {
+            if "aeiouyhwr".contains(character) { last = "_"; continue }
+            let sound = group(character)
+            if sound == last { continue }
+            key.append(sound)
+            last = sound
+        }
+        return key
     }
 
     private static func normalized(_ text: String) -> String {
@@ -162,14 +197,16 @@ enum DictionaryCorrector {
 
     private static func levenshtein(_ a: String, _ b: String) -> Int {
         let a = Array(a), b = Array(b)
+        guard !a.isEmpty else { return b.count }
+        guard !b.isEmpty else { return a.count }
         var previous = Array(0...b.count)
-        for i in 1...max(1, a.count) where !a.isEmpty {
+        for i in 1...a.count {
             var current = [i] + Array(repeating: 0, count: b.count)
-            for j in 1...max(1, b.count) where !b.isEmpty {
+            for j in 1...b.count {
                 current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
             }
             previous = current
         }
-        return a.isEmpty ? b.count : (b.isEmpty ? a.count : previous[b.count])
+        return previous[b.count]
     }
 }

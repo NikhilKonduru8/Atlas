@@ -51,7 +51,9 @@ final class Transcriber {
         }.value
 
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples16k, decoderState: &state)
+        // English only: stops the multilingual model from drifting into other alphabets
+        // (e.g. "Супербейс" instead of "Supabase").
+        let result = try await manager.transcribe(samples16k, decoderState: &state, language: .english)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
