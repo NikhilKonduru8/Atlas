@@ -58,7 +58,23 @@ final class ClipboardHistory: ObservableObject {
         }
     }
 
-    func clear() { items = [] }
+    /// Removes everything. The current clipboard goes too, so a "cleared" item can't still be pasted.
+    func clear() {
+        items = []
+        forgetSystemClipboard()
+    }
+
+    /// Removes one item. If it's what's on the clipboard right now, that's cleared as well.
+    func remove(_ item: Item) {
+        let isCurrent = item.id == items.first?.id && NSPasteboard.general.changeCount == lastChangeCount
+        items.removeAll { $0.id == item.id }
+        if isCurrent { forgetSystemClipboard() }
+    }
+
+    private func forgetSystemClipboard() {
+        NSPasteboard.general.clearContents()
+        lastChangeCount = NSPasteboard.general.changeCount
+    }
 
     func copy(_ item: Item) {
         let pasteboard = NSPasteboard.general
@@ -328,6 +344,11 @@ struct ShelfView: View {
                 tabButton("Clipboard", .clipboard, count: clipboard.items.count)
                 tabButton("Files", .files, count: files.files.count)
                 Spacer()
+                if model.tab == .clipboard && !clipboard.items.isEmpty {
+                    ShelfClearButton { clipboard.clear() }
+                } else if model.tab == .files && !files.files.isEmpty {
+                    ShelfClearButton { files.clear() }
+                }
             }
 
             Group {
@@ -384,27 +405,13 @@ struct ShelfView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 6) {
                     ForEach(clipboard.items) { item in
-                        Button {
+                        ClipboardRow(item: item, copied: model.copiedID == item.id, onCopy: {
                             clipboard.copy(item)
                             model.copiedID = item.id
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                                 if model.copiedID == item.id { model.copiedID = nil }
                             }
-                        } label: {
-                            HStack(alignment: .center, spacing: 8) {
-                                ClipboardItemPreview(content: item.content)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(model.copiedID == item.id ? "Copied" : (item.appName ?? ""))
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(model.copiedID == item.id ? Theme.good : Theme.tertiary)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                        }, onDelete: { clipboard.remove(item) })
                     }
                 }
             }
@@ -434,6 +441,64 @@ struct ShelfView: View {
                 Task { @MainActor in files.add([url]) }
             }
         }
+    }
+}
+
+/// One clipboard row: click to copy it again, ✕ on hover to delete it.
+struct ClipboardRow: View {
+    let item: ClipboardHistory.Item
+    let copied: Bool
+    let onCopy: () -> Void
+    let onDelete: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            ClipboardItemPreview(content: item.content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if hovering && !copied {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Delete from clipboard history")
+            } else {
+                Text(copied ? "Copied" : (item.appName ?? ""))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(copied ? Theme.good : Theme.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(hovering ? 0.08 : 0.05)))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onCopy)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// Small "Clear" text button for the shelf header.
+struct ShelfClearButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("Clear")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(hovering ? Theme.secondary : Theme.tertiary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
