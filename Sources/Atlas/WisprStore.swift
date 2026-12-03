@@ -75,16 +75,33 @@ final class PersonalDictionary: ObservableObject {
     private static let wordsKey = "dictionaryWords"
     private static let fixesKey = "dictionaryFixes"
 
+    /// Set when saved fixes couldn't be read, so we never overwrite them with an empty list.
+    private var fixesUnreadable = false
+
+    /// True while loading, so assigning the saved values doesn't write them back half-loaded.
+    private var loading = true
+
     init() {
-        words = UserDefaults.standard.stringArray(forKey: Self.wordsKey) ?? []
-        if let data = UserDefaults.standard.data(forKey: Self.fixesKey),
-           let saved = try? JSONDecoder().decode([Fix].self, from: data) {
-            fixes = saved
+        // Read everything before assigning anything: each assignment saves both lists.
+        let savedWords = UserDefaults.standard.stringArray(forKey: Self.wordsKey) ?? []
+        var savedFixes: [Fix] = []
+        if let data = UserDefaults.standard.data(forKey: Self.fixesKey) {
+            if let decoded = try? JSONDecoder().decode([Fix].self, from: data) {
+                savedFixes = decoded
+            } else {
+                fixesUnreadable = true
+            }
         }
+        words = savedWords
+        fixes = savedFixes
+        loading = false
     }
 
     private func save() {
+        if loading { return }
         UserDefaults.standard.set(words, forKey: Self.wordsKey)
+        if fixesUnreadable && fixes.isEmpty { return }
+        fixesUnreadable = false
         UserDefaults.standard.set(try? JSONEncoder().encode(fixes), forKey: Self.fixesKey)
     }
 
@@ -136,16 +153,25 @@ enum DictionaryCorrector {
             let wanted = normalized(target)
             // Exact letters, ignoring case, spaces and punctuation ("L M A O" → "lmao", "LOL" → "lol").
             if heard == wanted { return target }
-            guard wordCount <= 2, wanted.count >= 5 else { continue }
             // Sound-alike ("super bass" / "Superbase" → "Supabase"): only for distinctive sound keys,
             // so everyday words ("cloud") never turn into yours ("Claude").
             let wantedKey = soundKey(wanted)
-            if wantedKey.count >= 4, soundKey(heard) == wantedKey,
+            if wordCount <= 2, wanted.count >= 5, wantedKey.count >= 4, soundKey(heard) == wantedKey,
                Double(heard.count) / Double(wanted.count) > 0.6, Double(heard.count) / Double(wanted.count) < 1.6 {
                 return target
             }
             // Small spelling slips in a single word ("atlass" → "Atlas").
             guard wordCount == 1 else { continue }
+            if wanted.count < 5 {
+                // Short words ("lol", "lmao") are easy to collide with, so only one swapped letter
+                // with the same first and last letter: "lal" → "lol", "lmau" → "lmao".
+                if heard.count == wanted.count, heard.first == wanted.first, heard.last == wanted.last
+                    || wanted.count == 4 && heard.dropLast() == wanted.dropLast(),
+                   levenshtein(heard, wanted) == 1 {
+                    return target
+                }
+                continue
+            }
             let allowed = wanted.count >= 8 ? 2 : 1
             if abs(heard.count - wanted.count) <= allowed, heard.first == wanted.first,
                levenshtein(heard, wanted) <= allowed {
