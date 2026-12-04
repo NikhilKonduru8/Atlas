@@ -20,10 +20,10 @@ struct ClaudeCritter: View {
     private static let pixel: CGFloat = 1.75
 
     var body: some View {
-        // Only tick while scurrying; a standing critter is a single static drawing.
+        // Only tick while scurrying (2 frames a second keeps CPU low); a standing critter is a single static drawing.
         if scurrying {
-            TimelineView(.periodic(from: .now, by: 0.18)) { context in
-                critter(frame: Int(context.date.timeIntervalSinceReferenceDate / 0.18) % 2)
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                critter(frame: Int(context.date.timeIntervalSinceReferenceDate / 0.5) % 2)
             }
             .frame(width: 22, height: 14)
         } else {
