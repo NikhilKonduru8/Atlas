@@ -331,10 +331,14 @@ struct ShelfView: View {
     @ObservedObject var model: ShelfModel
     @ObservedObject var clipboard: ClipboardHistory
     @ObservedObject var files: FileShelf
+    @ObservedObject var links: QuickLinks
     @ObservedObject var monitor: ClaudeCodeMonitor
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !links.links.isEmpty {
+                QuickLinksRow(links: links)
+            }
             if let session = monitor.primary {
                 ClaudeShelfRow(session: session, today: monitor.todaySeconds) { monitor.openPrimary() }
                 Divider().overlay(Theme.hairline)
@@ -685,6 +689,121 @@ struct DropZoneOverlay: View {
     }
 }
 
+// MARK: - Quick links
+
+/// Links you copy all the time (LinkedIn, booking page…), pinned to the top of the shelf.
+/// Saved in Atlas's preferences on this Mac.
+@MainActor
+final class QuickLinks: ObservableObject {
+    struct Link: Codable, Identifiable, Equatable {
+        var id = UUID()
+        var title: String
+        var url: String
+    }
+
+    @Published private(set) var links: [Link] = []
+    private static let key = "quickLinks"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([Link].self, from: data) {
+            links = saved
+        }
+    }
+
+    func add(title: String, url: String) {
+        let url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        var title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if title.isEmpty { title = Self.defaultTitle(for: url) }
+        links.append(Link(title: title, url: url))
+        save()
+    }
+
+    func remove(_ link: Link) {
+        links.removeAll { $0.id == link.id }
+        save()
+    }
+
+    func move(_ link: Link, by offset: Int) {
+        guard let index = links.firstIndex(of: link) else { return }
+        let target = index + offset
+        guard links.indices.contains(target) else { return }
+        links.swapAt(index, target)
+        save()
+    }
+
+    /// Puts the link on the clipboard without adding it to clipboard history.
+    func copy(_ link: Link) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(link.url, forType: .string)
+        ClipboardHistory.ignoreThroughChangeCount = pasteboard.changeCount
+    }
+
+    /// "https://www.linkedin.com/in/…" → "Linkedin", "cal.com/…" → "Cal".
+    static func defaultTitle(for url: String) -> String {
+        let withScheme = url.contains("://") ? url : "https://" + url
+        guard var host = URL(string: withScheme)?.host else { return url }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let name = host.split(separator: ".").first.map(String.init) ?? host
+        return name.prefix(1).uppercased() + name.dropFirst()
+    }
+
+    private func save() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(links), forKey: Self.key)
+    }
+}
+
+/// A row of small pills at the top of the shelf; click one to copy its link.
+struct QuickLinksRow: View {
+    @ObservedObject var links: QuickLinks
+    @State private var copiedID: UUID?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(links.links) { link in
+                    QuickLinkChip(title: link.title, copied: copiedID == link.id) {
+                        links.copy(link)
+                        copiedID = link.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                            if copiedID == link.id { copiedID = nil }
+                        }
+                    }
+                    .help(link.url)
+                }
+            }
+        }
+    }
+}
+
+struct QuickLinkChip: View {
+    let title: String
+    let copied: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: copied ? "checkmark" : "link")
+                    .font(.system(size: 9, weight: .bold))
+                Text(copied ? "Copied" : title)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(copied ? Theme.good : (hovering ? Theme.text : Theme.secondary))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.white.opacity(hovering ? 0.12 : 0.06)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 // MARK: - Coordinator
 
 /// Decides which drop-down shows: a pending permission prompt wins; otherwise hovering the notch
@@ -693,6 +812,7 @@ struct DropZoneOverlay: View {
 final class NotchShelfController {
     let clipboard = ClipboardHistory()
     let files = FileShelf()
+    let links = QuickLinks()
     private let model = ShelfModel()
     private let monitor: ClaudeCodeMonitor
     private let notchSize: () -> CGSize
@@ -716,8 +836,8 @@ final class NotchShelfController {
         self.monitor = monitor
         self.notchSize = notchSize
         self.notchZone = notchZone
-        shelf = NotchDropDown(size: NSSize(width: 460, height: 250)) {
-            ShelfView(model: model, clipboard: clipboard, files: files, monitor: monitor)
+        shelf = NotchDropDown(size: NSSize(width: 460, height: 276)) {
+            ShelfView(model: model, clipboard: clipboard, files: files, links: links, monitor: monitor)
         }
         permission = NotchDropDown(size: NSSize(width: 460, height: 150), border: Color.orange.opacity(0.4)) {
             PermissionPromptView(monitor: monitor)

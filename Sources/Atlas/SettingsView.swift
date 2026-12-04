@@ -938,7 +938,7 @@ struct ShelfPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: "Shelf", subtitle: "Hover the notch for your recent copies and parked files.") {
+            PageHeader(title: "Shelf", subtitle: "Hover the notch for your quick links, recent copies and parked files.") {
                 Image(systemName: "tray.full").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
             }
             Card(title: "Shelf") {
@@ -953,6 +953,7 @@ struct ShelfPage: View {
                     PillButton(title: "Clear files", primary: false) { shelf.files.clear() }
                 }
             }
+            QuickLinksCard(links: shelf.links)
             Card(title: "How it works") {
                 bullet("Hover the notch → the shelf drops down. Click an item to copy it again.")
                 bullet("Drag files onto the notch to park them; drag them back out into any app or folder.")
@@ -977,6 +978,57 @@ struct ShelfPage: View {
             Circle().fill(Theme.secondary).frame(width: 4, height: 4).padding(.top, 6)
             Text(text).font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Settings for the link pills at the top of the shelf.
+struct QuickLinksCard: View {
+    @ObservedObject var links: QuickLinks
+    @State private var title = ""
+    @State private var url = ""
+
+    var body: some View {
+        Card(title: "Quick links") {
+            Text("Links you copy all the time. They sit at the top of the shelf; click one to copy it.")
+                .font(.system(size: 11)).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                TextField("", text: $title, prompt: Text("Name").foregroundColor(Theme.tertiary))
+                    .modifier(BlackField())
+                    .frame(width: 120)
+                TextField("", text: $url, prompt: Text("https://…").foregroundColor(Theme.tertiary))
+                    .modifier(BlackField())
+                    .onSubmit(add)
+                PillButton(title: "Add", primary: true, action: add)
+            }
+            ForEach(Array(links.links.enumerated()), id: \.element.id) { index, link in
+                HStack(spacing: 10) {
+                    Image(systemName: "link").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.tertiary)
+                    Text(link.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(link.url).font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    iconButton("chevron.up", enabled: index > 0) { links.move(link, by: -1) }
+                    iconButton("chevron.down", enabled: index < links.links.count - 1) { links.move(link, by: 1) }
+                    iconButton("xmark", enabled: true) { links.remove(link) }
+                }
+            }
+        }
+    }
+
+    private func add() {
+        links.add(title: title, url: url)
+        if !url.trimmingCharacters(in: .whitespaces).isEmpty { title = ""; url = "" }
+    }
+
+    private func iconButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold))
+                .foregroundStyle(enabled ? Theme.secondary : Theme.tertiary.opacity(0.4))
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 }
 
