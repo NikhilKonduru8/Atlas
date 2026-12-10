@@ -13,7 +13,12 @@
 </p>
 
 <p align="center">
-  <b>On Windows?</b> <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-Windows.exe">⬇ Download Atlas-Windows.exe</a> · one file, Windows 10/11 · <a href="windows/README.md">Windows guide</a>
+  <b>Download:</b>
+  <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-macOS.zip">⬇ Mac (Apple Silicon)</a> ·
+  <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-Windows.exe">⬇ Windows 10/11</a> ·
+  <a href="https://github.com/NikhilKonduru8/Atlas/releases">all releases</a>
+  <br>
+  <a href="#install">Mac install steps</a> · <a href="windows/README.md">Windows guide</a>
 </p>
 
 ---
@@ -83,7 +88,19 @@ Right ⌘ (hold)            Right ⌘ + Right ⌥ (hold)
 
 ## Install
 
-Requires macOS 14+, Apple Silicon, and Xcode (Swift 6.2+).
+Requires macOS 14+ on Apple Silicon. On Windows, see the [Windows guide](windows/README.md).
+
+### Download
+
+1. Download **[Atlas-macOS.zip](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-macOS.zip)**, unzip it, and drag **Atlas.app** into **Applications**.
+2. The download isn't notarized by Apple, so the first time macOS says it can't verify Atlas. Click **Done**, then open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Atlas. (Or run `xattr -dr com.apple.quarantine /Applications/Atlas.app` in Terminal.)
+3. Open Atlas.
+
+Downloaded builds are ad-hoc signed, so after installing a newer version macOS may ask for the permissions below again.
+
+### Build from source
+
+Needs Xcode (Swift 6.2+).
 
 ```bash
 git clone https://github.com/NikhilKonduru8/Atlas.git
