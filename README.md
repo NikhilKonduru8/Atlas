@@ -12,6 +12,10 @@
   macOS 14+ · Apple Silicon · Swift / SwiftUI · on-device Parakeet speech-to-text · Claude computer use
 </p>
 
+<p align="center">
+  <b>On Windows?</b> <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-Windows.exe">⬇ Download Atlas-Windows.exe</a> · one file, Windows 10/11 · <a href="windows/README.md">Windows guide</a>
+</p>
+
 ---
 
 ## What it does

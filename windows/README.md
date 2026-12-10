@@ -1,0 +1,55 @@
+# Atlas for Windows
+
+Dictation, Claude on your screen, Claude Code status, a clipboard shelf and text actions, at the top of your screen on Windows 10 and 11.
+
+## Download
+
+**[⬇ Download Atlas-Windows.exe](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-Windows.exe)** (one file, about 80 MB, nothing else to install). All versions are on the [Releases page](https://github.com/NikhilKonduru8/Atlas/releases).
+
+1. Run `Atlas-Windows.exe`. You can keep it anywhere, for example in a `Programs` folder or on the Desktop.
+2. Windows may show **"Windows protected your PC"** because the app isn't code-signed. Click **More info → Run anyway**.
+3. In the Atlas window, paste your Anthropic API key (from [console.anthropic.com](https://console.anthropic.com)). It's encrypted for your Windows account and never leaves your PC except to call Claude.
+4. The first launch downloads the on-device speech model (about 660 MB) once.
+
+Atlas lives in the system tray. Closing the window keeps it running; quit from the tray icon. **General → Launch Atlas when I sign in** starts it with Windows.
+
+## Shortcuts
+
+| | |
+|---|---|
+| Hold **Right Ctrl** | Dictate. Your words are transcribed on your PC (NVIDIA Parakeet) and typed where your cursor is. |
+| Double-tap **Right Ctrl** | Hands-free dictation; tap again to finish. |
+| Hold **Right Ctrl + Right Alt** | Ask Claude. It sees the screen with the focused window, answers at the top of the screen, points at things, draws diagrams, or takes over mouse and keyboard to do the task. Hold again mid-task to redirect it. |
+| **Ctrl + Shift + Space** | Text Actions on the selected text: Explain, Rewrite, Translate or ask anything, then Copy or Replace. |
+| **Esc** | Stop whatever Atlas is doing. |
+| Hover the top centre of the screen | The Shelf: your recent copies and parked files. |
+
+The dictation and Claude keys can be changed to Right Ctrl, Right Alt or Right Shift in **Wispr**.
+
+## Claude Code Notch
+
+Turn it on in **Claude Code Notch**. Atlas adds hooks to `%USERPROFILE%\.claude\settings.json` next to any you already have (it keeps a backup and never edits yours). You then see a timer while Claude Code works, a "needs you" state with **Allow / Deny** for permission requests, and a ✓ with the time when it's done. Click to jump back to the session's window. The hooks run Atlas directly (no shell) and in the background, so Claude Code never waits on them, except while a permission prompt is showing.
+
+## Where things are stored
+
+Everything stays in `%LOCALAPPDATA%\Atlas`: settings, dictation history, the encrypted API key, the speech model and a log. Claude Code events go through `%USERPROFILE%\.atlas`. Atlas's overlays are hidden from screenshots and screen sharing.
+
+## Build from source
+
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```powershell
+cd windows\Atlas
+dotnet run
+```
+
+Package the single-file exe:
+
+```powershell
+cd windows\Atlas
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o ..\dist
+```
+
+`Atlas.exe --selftest` runs the built-in checks; `Atlas.exe --transcribe file.wav` transcribes a 16 kHz WAV file.
+
+The code is C# / WPF: `AppController` (the state machine), `HotkeyMonitor` (low-level keyboard hook), `Speech` (NAudio + sherpa-onnx Parakeet), `ClaudeAgent` (Anthropic SDK, computer-use toolset), `AgentCursor` / `Island` / `Shelf` / `TextActions` / `VisualPanel` (overlays) and `ClaudeCodeMonitor` (hooks).
