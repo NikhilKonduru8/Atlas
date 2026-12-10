@@ -22,3 +22,9 @@ notes/
 xcuserdata/
 .vscode/
 .idea/
+
+# Windows port build output (the exe ships as a GitHub release asset)
+windows/Atlas/bin/
+windows/Atlas/obj/
+windows/dist/
+*.user
