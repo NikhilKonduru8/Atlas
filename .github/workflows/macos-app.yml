@@ -1,0 +1,49 @@
+# Builds Atlas.app on a GitHub macOS runner.
+# - Pull requests: build only, to check the Mac app still compiles.
+# - Run by hand (Actions → "macOS app" → Run workflow): build and attach Atlas-macOS.zip to a release.
+name: macOS app
+
+on:
+  pull_request:
+    paths: ["Sources/**", "Support/**", "Package.swift", "Package.resolved", "build.sh", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach Atlas-macOS.zip to"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode (Swift 6.2+ needed)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          swift --version
+
+      - name: Build Atlas.app
+        run: ./build.sh
+
+      - name: Zip the app
+        run: ditto -c -k --sequesterRsrc --keepParent build/Atlas.app Atlas-macOS.zip
+
+      - name: Keep the build as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-macOS
+          path: Atlas-macOS.zip
+
+      - name: Attach to the release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" Atlas-macOS.zip --clobber --repo "$GITHUB_REPOSITORY"
