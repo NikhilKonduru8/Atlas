@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Atlas Dictate: only Atlas's on-device dictation (Parakeet), nothing else.
+    It compiles the full app's dictation files directly (linked below), so fixes there apply here too.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>AtlasDictate</AssemblyName>
+    <RootNamespace>Atlas</RootNamespace>
+    <StartupObject>Atlas.Program</StartupObject>
+    <ApplicationManifest>..\Atlas\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Atlas\Assets\Atlas.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Version>1.0.0</Version>
+    <Product>Atlas Dictate</Product>
+    <Description>Atlas Dictate: hold a key, talk, and your words are typed. On-device Parakeet speech-to-text.</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <NoWarn>$(NoWarn);CA1416;WFAC010;WFO0003;CS0618</NoWarn>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <!-- Shared with the full Atlas app. -->
+  <ItemGroup>
+    <Compile Include="..\Atlas\Native.cs" Link="Shared\Native.cs" />
+    <Compile Include="..\Atlas\Input.cs" Link="Shared\Input.cs" />
+    <Compile Include="..\Atlas\ClipboardTools.cs" Link="Shared\ClipboardTools.cs" />
+    <Compile Include="..\Atlas\HotkeyMonitor.cs" Link="Shared\HotkeyMonitor.cs" />
+    <Compile Include="..\Atlas\Speech.cs" Link="Shared\Speech.cs" />
+    <Compile Include="..\Atlas\Wispr.cs" Link="Shared\Wispr.cs" />
+    <Compile Include="..\Atlas\UiKit.cs" Link="Shared\UiKit.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="..\Atlas\Assets\Atlas.ico" Link="Assets\Atlas.ico" />
+    <Resource Include="..\Atlas\Assets\icon.png" Link="Assets\icon.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
+  </ItemGroup>
+
+</Project>

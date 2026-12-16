@@ -137,7 +137,7 @@ internal sealed class HotkeyMonitor : IDisposable
         // Ctrl+Shift+Space → Text Actions (fires when the modifiers are released, so Atlas can copy cleanly).
         if (vk == 0x20)
         {
-            if (isDown && IsTextActionChordHeld())
+            if (isDown && Settings.Data.TextActionsEnabled && IsTextActionChordHeld())
             {
                 textActionPending = true;
                 swallowSpaceUp = true;
