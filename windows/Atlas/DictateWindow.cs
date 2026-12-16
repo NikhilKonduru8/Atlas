@@ -7,7 +7,7 @@ using System.Windows.Shapes;
 
 namespace Atlas;
 
-/// <summary>Atlas Dictate's only window: shortcuts, microphone, history, dictionary, startup.</summary>
+/// <summary>The dictation-only window (Atlas Dictate, and Atlas in Wispr-only mode): shortcuts, microphone, history, dictionary, startup.</summary>
 internal sealed class DictateWindow : Window
 {
     private readonly DictateController controller;
@@ -17,7 +17,7 @@ internal sealed class DictateWindow : Window
     public DictateWindow(DictateController controller)
     {
         this.controller = controller;
-        Title = "Atlas Dictate";
+        Title = Program.IsDictateApp ? "Atlas Dictate" : "Atlas · Wispr only";
         Width = 720;
         Height = 660;
         MinWidth = 600;
@@ -56,6 +56,7 @@ internal sealed class DictateWindow : Window
             Settings.Data.Tab, v => { Settings.Update(s => s.Tab = v); Render(); }), 0, 0, 0, 14);
         page.Content = Page(
             Header(badge),
+            Program.IsDictateApp ? new Border() : WisprOnlySwitch(),
             tabs,
             Settings.Data.Tab switch
             {
@@ -64,6 +65,16 @@ internal sealed class DictateWindow : Window
                 "general" => GeneralPanel(),
                 _ => Overview(),
             });
+    }
+
+    /// <summary>Full Atlas only: the way back to all features.</summary>
+    private static UIElement WisprOnlySwitch()
+    {
+        var card = Ui.Card(Ui.ToggleRow("Wispr only",
+            "On: Atlas runs just on-device dictation. The island, Claude, Claude Code Notch, Shelf and Text Actions are off and use no memory or CPU. Turn off to bring them back (Atlas restarts).",
+            true, v => { if (!v) Program.SetWisprOnly(false); }));
+        card.Margin = new Thickness(0, 0, 0, 14);
+        return card;
     }
 
     // ── Pieces ────────────────────────────────────────────────────────────
@@ -75,7 +86,7 @@ internal sealed class DictateWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(Mark(34));
-        var text = Ui.Stack(Orientation.Vertical, 2, Ui.Text("Atlas Dictate", 22, weight: FontWeights.SemiBold),
+        var text = Ui.Stack(Orientation.Vertical, 2, Ui.Text(Program.IsDictateApp ? "Atlas Dictate" : "Wispr", 22, weight: FontWeights.SemiBold),
             Ui.Text("Hold a key, talk, and your words are typed. On-device, private, free.", 12.5, Theme.Secondary, wrap: true));
         text.Margin = new Thickness(14, 0, 12, 0);
         Grid.SetColumn(text, 1);
@@ -160,10 +171,13 @@ internal sealed class DictateWindow : Window
 
         var keyPicker = LabeledRow("Dictate key", Ui.Pills(Keys.HoldChoices.Select(c => (c.Vk.ToString(), c.Name)), Settings.Data.DictateKey.ToString(), v =>
         {
-            Settings.Update(s => s.DictateKey = int.Parse(v));
+            Settings.Update(s => s.SetDictateKey(int.Parse(v)));
             Render();
         }));
-        var keys = Card("Key & microphone", keyPicker, MicrophonePicker());
+        var indicator = LabeledRow("Dictation indicator", Ui.Pills([("pill", "Pill"), ("notch", "Notch")], Settings.Data.DictationIndicator,
+            v => Settings.Update(s => s.DictationIndicator = v)));
+        var keys = Card("Key, microphone & indicator", keyPicker, MicrophonePicker(), indicator,
+            Ui.Text("Pill: a small capsule at the bottom of the screen. Notch: a black notch at the top.", 11.5, Theme.Tertiary, wrap: true));
 
         return Page(shortcuts, keys,
             Note("Speech is transcribed on this PC by NVIDIA Parakeet. Audio is never saved or sent anywhere. Your words are pasted where your cursor is, and your clipboard is put back afterwards."));
@@ -214,7 +228,7 @@ internal sealed class DictateWindow : Window
         Fill();
         var clear = Ui.Button("Clear history", () =>
         {
-            if (MessageBox.Show(this, "Delete all dictation history? This can't be undone.", "Atlas Dictate", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, "Delete all dictation history? This can't be undone.", Program.ProductName, MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
                 history.Clear();
         }, fontSize: 11.5);
         clear.HorizontalAlignment = HorizontalAlignment.Right;
@@ -285,13 +299,13 @@ internal sealed class DictateWindow : Window
 
     private UIElement GeneralPanel()
     {
-        var startup = Ui.ToggleRow("Launch Atlas Dictate when I sign in", "Starts quietly in the tray.", Settings.Data.LaunchAtLogin,
+        var startup = Ui.ToggleRow($"Launch {Program.ProductName} when I sign in", "Starts quietly in the tray.", Settings.Data.LaunchAtLogin,
             v => { Settings.Update(s => s.LaunchAtLogin = v); Startup.Sync(); });
-        var about = Ui.Stack(Orientation.Vertical, 2, Ui.Text($"Atlas Dictate {Program.Version} for Windows", 13, weight: FontWeights.Medium),
+        var about = Ui.Stack(Orientation.Vertical, 2, Ui.Text($"{Program.ProductName} {Program.Version} for Windows", 13, weight: FontWeights.Medium),
             Ui.Text("Speech-to-text by NVIDIA Parakeet TDT 0.6B, running on this PC.", 11, Theme.Tertiary));
         var folder = Ui.Button("Open data folder", () => Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Paths.Data}\"") { UseShellExecute = true }), fontSize: 11.5);
-        var quit = Ui.Button("Quit Atlas Dictate", () => Application.Current.Shutdown(), fontSize: 11.5);
+        var quit = Ui.Button($"Quit {Program.ProductName}", () => Application.Current.Shutdown(), fontSize: 11.5);
         return Page(Card("Startup", startup), Card("About", about, Ui.Stack(Orientation.Horizontal, 8, folder, quit)),
-            Note("Closing this window keeps Atlas Dictate running in the tray. Open it again from the tray icon or the Start menu."));
+            Note($"Closing this window keeps {Program.ProductName} running in the tray. Open it again from the tray icon or the Start menu."));
     }
 }

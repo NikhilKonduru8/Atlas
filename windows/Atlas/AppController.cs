@@ -25,6 +25,13 @@ internal sealed class AppController
     private readonly ClaudeAgent agent;
     private readonly Dispatcher ui;
 
+    /// <summary>Dictation feedback at the bottom of the screen, when the user picked "pill" over the island.</summary>
+    private Pill? pill;
+    private Pill Pill => pill ??= new Pill();
+    /// <summary>True while the current dictation shows in the pill (picked when it starts).</summary>
+    private bool usingPill;
+    private static bool PillChosen => Settings.Data.DictationIndicator == "pill";
+
     private Mode? recordingMode;
     private bool recordingIsHandsFree, recordingIsRedirect;
     private DateTime recordingStartedAt;
@@ -50,7 +57,11 @@ internal sealed class AppController
 
     public void Start()
     {
-        recorder.Level += level => ui.BeginInvoke(() => Island.PushLevel(level));
+        recorder.Level += level => ui.BeginInvoke(() =>
+        {
+            if (usingPill) Pill.PushLevel(level);
+            else Island.PushLevel(level);
+        });
         Hotkeys.HoldChanged += (from, to) =>
         {
             switch (from, to)
@@ -175,7 +186,8 @@ internal sealed class AppController
         if (!Transcriber.IsReady)
         {
             if (handsFree) Hotkeys.EndHandsFree();
-            Island.Flash(new IslandPhase.Error("Speech model is still loading…"), 1.5);
+            if (mode == Mode.Dictate && PillChosen) Pill.Message("Speech model is still loading…", seconds: 1.5);
+            else Island.Flash(new IslandPhase.Error("Speech model is still loading…"), 1.5);
             return;
         }
         try
@@ -187,16 +199,22 @@ internal sealed class AppController
             recordingIsRedirect = isRedirect;
             var startedAt = DateTime.UtcNow;
             recordingStartedAt = startedAt;
+            usingPill = mode == Mode.Dictate && PillChosen;
             Island.ResetLevels();
             var hint = ListeningHint(handsFree, isRedirect);
-            if (handsFree || isRedirect) Island.Show(new IslandPhase.Listening(mode, hint));
+            void ShowListening()
+            {
+                if (usingPill) Pill.Listening(hint);
+                else Island.Show(new IslandPhase.Listening(mode, hint));
+            }
+            if (handsFree || isRedirect) ShowListening();
             else
             {
-                // Audio starts immediately (no lost words), but the island waits a beat so quick
+                // Audio starts immediately (no lost words), but the indicator waits a beat so quick
                 // Ctrl+C-style shortcuts with the right-hand key don't flash it.
                 Later(0.18, () =>
                 {
-                    if (recordingMode == mode && recordingStartedAt == startedAt) Island.Show(new IslandPhase.Listening(mode, hint));
+                    if (recordingMode == mode && recordingStartedAt == startedAt) ShowListening();
                 });
             }
         }
@@ -204,7 +222,8 @@ internal sealed class AppController
         {
             if (handsFree) Hotkeys.EndHandsFree();
             Log.Error("Microphone", ex);
-            Island.Flash(new IslandPhase.Error($"Microphone error: {ex.Message}"), 3);
+            if (mode == Mode.Dictate && PillChosen) Pill.Message($"Microphone error: {ex.Message}", isError: true, seconds: 3);
+            else Island.Flash(new IslandPhase.Error($"Microphone error: {ex.Message}"), 3);
         }
     }
 
@@ -226,6 +245,11 @@ internal sealed class AppController
         if (current != Mode.Dictate || recordingIsHandsFree) return;
         recordingMode = Mode.Agent;
         ClaudeClient.WarmUp();
+        if (usingPill)
+        {
+            usingPill = false;
+            Pill.Hide();
+        }
         Island.Show(new IslandPhase.Listening(Mode.Agent, null));
     }
 
@@ -235,6 +259,8 @@ internal sealed class AppController
         recordingMode = null;
         bool wasHandsFree = recordingIsHandsFree, wasRedirect = recordingIsRedirect;
         recordingIsHandsFree = recordingIsRedirect = false;
+        bool toPill = usingPill;
+        usingPill = false;
         var samples = recorder.Stop();
         double heldFor = (DateTime.UtcNow - recordingStartedAt).TotalSeconds;
 
@@ -246,6 +272,7 @@ internal sealed class AppController
                 Cursor.EndTask();
                 Island.Flash(new IslandPhase.Done($"Paused. Hold {ClaudeKeysName} to give new directions."), 2);
             }
+            else if (toPill) Pill.Hide();
             else Island.Hide();
             return;
         }
@@ -255,12 +282,13 @@ internal sealed class AppController
             return;
         }
 
-        Island.Show(new IslandPhase.Working(IslandIcon.Waveform, null));
+        if (toPill) Pill.Transcribing();
+        else Island.Show(new IslandPhase.Working(IslandIcon.Waveform, null));
         // Claude mode: grab the screenshot while the speech is being transcribed.
         var screenshot = mode == Mode.Agent ? ScreenCapture.Capture(ScreenCapture.ActiveMonitor()) : null;
         var target = GetForegroundWindow();
 
-        StartWork(async token =>
+        StartWork(toPill, async token =>
         {
             var heard = await Transcriber.Transcribe(samples);
             var text = PersonalDictionary.Apply(heard);
@@ -268,7 +296,8 @@ internal sealed class AppController
             if (text.Length == 0)
             {
                 if (wasRedirect) Cursor.EndTask();
-                Island.Flash(new IslandPhase.Error("Didn't catch that."), 1.2);
+                if (toPill) Pill.Message("Didn't catch that.", isError: true, seconds: 1.2);
+                else Island.Flash(new IslandPhase.Error("Didn't catch that."), 1.2);
                 return;
             }
             switch (mode)
@@ -278,7 +307,8 @@ internal sealed class AppController
                     // Dictation goes where you were typing, even if focus wandered while transcribing.
                     if (GetForegroundWindow() != target && IsWindow(target)) ForceForeground(target);
                     ClipboardTools.Paste(text);
-                    Island.Flash(new IslandPhase.Done(null), 0.7);
+                    if (toPill) Pill.Done();
+                    else Island.Flash(new IslandPhase.Done(null), 0.7);
                     break;
                 case Mode.Agent:
                     ScreenCapture.Shot? shot = null;
@@ -310,11 +340,14 @@ internal sealed class AppController
         Hotkeys.EndHandsFree();
         recorder.Stop();
         if (wasRedirect) Cursor.EndTask();
-        Island.Hide();
+        if (usingPill) Pill.Hide();
+        else Island.Hide();
+        usingPill = false;
     }
 
     private void CancelEverything()
     {
+        pill?.Hide();
         Visuals.Close();
         TextActions.CloseAll();
         Shelf.CloseShelf();
@@ -329,7 +362,10 @@ internal sealed class AppController
     // ── Work ──────────────────────────────────────────────────────────────
 
     /// <summary>Runs a job, making sure a superseded job can't clear the newer one's state or UI.</summary>
-    private async void StartWork(Func<CancellationToken, Task> job)
+    private void StartWork(Func<CancellationToken, Task> job) => StartWork(false, job);
+
+    /// <param name="inPill">A dictation job whose progress shows in the pill (errors go there too).</param>
+    private async void StartWork(bool inPill, Func<CancellationToken, Task> job)
     {
         int generation = ++workGeneration;
         var cts = new CancellationTokenSource();
@@ -344,13 +380,15 @@ internal sealed class AppController
             if (ex is OperationCanceledException || cts.IsCancellationRequested)
             {
                 Log.Info($"Work stopped ({(cts.IsCancellationRequested ? "cancelled" : ex.GetType().Name)}): {ex.Message}");
-                Island.Flash(new IslandPhase.Done("Stopped."), 0.8);
+                if (inPill) Pill.Hide();
+                else Island.Flash(new IslandPhase.Done("Stopped."), 0.8);
             }
             else
             {
                 Log.Error("Work failed", ex);
                 Cursor.EndTask(0.2);
-                Island.Flash(new IslandPhase.Error(ex is InvalidOperationException ? ex.Message : ClaudeClient.FriendlyError(ex)), 5);
+                if (inPill) Pill.Message($"Couldn't transcribe: {ex.Message}", isError: true, seconds: 3);
+                else Island.Flash(new IslandPhase.Error(ex is InvalidOperationException ? ex.Message : ClaudeClient.FriendlyError(ex)), 5);
             }
         }
         if (workGeneration != generation) return;

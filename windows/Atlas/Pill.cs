@@ -9,9 +9,10 @@ using static Atlas.Native;
 namespace Atlas;
 
 /// <summary>
-/// The only thing Atlas Dictate shows while you talk: a small capsule at the bottom-center of the screen
-/// you're working on. A live waveform while listening, dots while transcribing, a ✓ when your words are in.
-/// Click-through, never takes focus, hidden from screenshots, and fully idle (no timers) when hidden.
+/// The lightweight dictation indicator: a small capsule at the bottom-center of the screen you're working
+/// on, or (atTop) a black notch hanging from the top edge. A live waveform while listening, dots while
+/// transcribing, a ✓ when your words are in. Click-through, never takes focus, hidden from screenshots,
+/// and fully idle (no timers) when hidden.
 /// </summary>
 internal sealed class Pill
 {
@@ -20,6 +21,10 @@ internal sealed class Pill
 
     private readonly OverlayWindow window;
     private readonly CapsuleBorder body;
+    private readonly Border notch;
+    private readonly Grid root;
+    private readonly Func<bool> atTop;
+    private bool shownAtTop;
     private readonly StackPanel row;
     private readonly Ellipse dot;
     private readonly StackPanel waveform;
@@ -33,8 +38,10 @@ internal sealed class Pill
     private int dotStep;
     private bool visible;
 
-    public Pill()
+    /// <param name="atTop">Asked each time the pill appears: true shows it as a notch at the top of the screen.</param>
+    public Pill(Func<bool>? atTop = null)
     {
+        this.atTop = atTop ?? (() => false);
         dot = new Ellipse { Width = 8, Height = 8, Fill = Theme.Red, VerticalAlignment = VerticalAlignment.Center };
         waveform = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 22 };
         for (int i = 0; i < BarCount; i++)
@@ -64,10 +71,21 @@ internal sealed class Pill
             VerticalAlignment = VerticalAlignment.Bottom,
             Child = row,
         };
+        notch = new Border
+        {
+            Background = Brushes.Black,
+            CornerRadius = new CornerRadius(0, 0, 16, 16),
+            Padding = new Thickness(18, 0, 18, 2),
+            Height = Height,
+            MinWidth = 180,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        root = new Grid { Children = { body } };
         window = new OverlayWindow(clickThrough: true)
         {
-            Title = "Atlas Dictate",
-            Content = new Grid { Children = { body } },
+            Title = "Atlas dictation",
+            Content = root,
             Opacity = 0,
         };
 
@@ -170,6 +188,26 @@ internal sealed class Pill
         int width = (int)(560 * s), height = (int)((Height + 4) * s);
         int x = monitor.Work.Left + (monitor.Work.Right - monitor.Work.Left - width) / 2;
         int y = monitor.Work.Bottom - height - (int)(28 * s);
+        if (!visible)
+        {
+            // The style is picked when it appears, so a settings change applies from the next dictation.
+            bool top = atTop();
+            if (top != shownAtTop || root.Children.Count == 0)
+            {
+                shownAtTop = top;
+                body.Child = null;
+                notch.Child = null;
+                root.Children.Clear();
+                if (top) { notch.Child = row; root.Children.Add(notch); }
+                else { body.Child = row; root.Children.Add(body); }
+            }
+        }
+        if (shownAtTop)
+        {
+            // Hang from the top edge of the screen, centered (over a taskbar at the top, too).
+            x = monitor.Bounds.Left + (monitor.Bounds.Right - monitor.Bounds.Left - width) / 2;
+            y = monitor.Bounds.Top;
+        }
         if (!visible)
         {
             window.Show();

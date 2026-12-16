@@ -57,12 +57,16 @@ internal sealed class SettingsData
     public bool HistoryEnabled { get; set; } = true;
     public bool LaunchAtLogin { get; set; }
     public string Tab { get; set; } = "overview";
+    /// <summary>Where dictation shows while you talk: "pill" (bottom of the screen) or "notch" (top).</summary>
+    public string DictationIndicator { get; set; } = "pill";
     public List<string> DictionaryWords { get; set; } = [];
     public List<DictionaryFix> DictionaryFixes { get; set; } = [];
 
     // The shared keyboard hook also serves the full app's Claude and Text Actions shortcuts; both are off here.
-    [JsonIgnore] public int ClaudeKey => 0;
-    [JsonIgnore] public bool TextActionsEnabled => false;
+    [JsonIgnore] public int ActiveClaudeKey => 0;
+    [JsonIgnore] public bool TextActionsActive => false;
+
+    public void SetDictateKey(int vk) => DictateKey = vk;
 }
 
 internal sealed class DictionaryFix

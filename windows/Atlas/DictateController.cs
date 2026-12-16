@@ -3,7 +3,10 @@ using static Atlas.Native;
 
 namespace Atlas;
 
-/// <summary>Hold key → microphone → on-device Parakeet → personal dictionary → paste where you were typing.</summary>
+/// <summary>
+/// Dictation only (Atlas Dictate, and Atlas in Wispr-only mode): hold key → microphone → on-device Parakeet →
+/// personal dictionary → paste where you were typing. Nothing else is created.
+/// </summary>
 internal sealed class DictateController
 {
     public string SpeechModelStatus { get; private set; } = "Not loaded";
@@ -13,7 +16,7 @@ internal sealed class DictateController
     public readonly HotkeyMonitor Hotkeys;
     public readonly Transcriber Transcriber = new();
     private readonly AudioRecorder recorder = new();
-    private readonly Pill pill = new();
+    private readonly Pill pill = new(() => Settings.Data.DictationIndicator == "notch");
     private readonly Dispatcher ui;
 
     private bool recording, handsFree;
@@ -70,7 +73,7 @@ internal sealed class DictateController
             }));
             SpeechModelStatus = $"Ready ({Transcriber.ModelName}, loaded in {seconds:0.0}s)";
             Log.Info($"Speech model ready in {seconds:0.0}s");
-            pill.Done($"Atlas Dictate is ready. Hold {KeyName} and talk.", 2.6);
+            pill.Done($"{Program.ProductName} is ready. Hold {KeyName} and talk.", 2.6);
         }
         catch (Exception ex)
         {

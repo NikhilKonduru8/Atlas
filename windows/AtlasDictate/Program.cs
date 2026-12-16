@@ -10,6 +10,9 @@ internal static class Program
     private const string InstanceMutexName = @"Local\AtlasDictate.Windows.App";
     private const string ShowEventName = @"Local\AtlasDictate.Windows.Show";
     public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+    public const string ProductName = "Atlas Dictate";
+    public const bool IsDictateApp = true;
+    public static void SetWisprOnly(bool on) { } // Atlas Dictate is always dictation only.
 
     [STAThread]
     public static int Main(string[] args)

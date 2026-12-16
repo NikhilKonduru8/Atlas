@@ -16,6 +16,14 @@ internal static class Paths
     public static string Home { get; } = Environment.GetEnvironmentVariable("ATLAS_HOME")
         ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
+    /// <summary>
+    /// A build pointed at another data folder (ATLAS_DATA_DIR, for development and tests) gets its own
+    /// single-instance lock, so it can run beside the installed Atlas.
+    /// </summary>
+    public static string InstanceSuffix { get; } = Environment.GetEnvironmentVariable("ATLAS_DATA_DIR") is { Length: > 0 } dir
+        ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dir.ToLowerInvariant())))[..12]
+        : "";
+
     public static string Models => Ensure(Path.Combine(Data, "models"));
     public static string SettingsFile => Path.Combine(Data, "settings.json");
     public static string HistoryFile => Path.Combine(Data, "dictation-history.json");
@@ -80,6 +88,27 @@ internal sealed class SettingsData
     public List<string> FileShelfPaths { get; set; } = [];
     public Dictionary<string, double> ClaudeDailySeconds { get; set; } = [];
     public int SettingsVersion { get; set; } = 1;
+
+    /// <summary>
+    /// Wispr only: Atlas runs nothing but on-device dictation. The island, Claude, Claude Code Notch, Shelf
+    /// and Text Actions are never created (switching restarts Atlas), so they use no memory or CPU.
+    /// </summary>
+    public bool WisprOnly { get; set; }
+    /// <summary>Where dictation shows while you talk: "notch" (top of the screen) or "pill" (bottom).</summary>
+    public string DictationIndicator { get; set; } = "notch";
+    /// <summary>The open tab of the Wispr-only window.</summary>
+    public string Tab { get; set; } = "overview";
+
+    /// <summary>The Claude key the keyboard hook listens for (none in Wispr only).</summary>
+    [JsonIgnore] public int ActiveClaudeKey => WisprOnly ? 0 : ClaudeKey;
+    [JsonIgnore] public bool TextActionsActive => TextActionsEnabled && !WisprOnly;
+
+    /// <summary>Changes the dictate key; if it was the Claude key, the two swap.</summary>
+    public void SetDictateKey(int vk)
+    {
+        if (vk == ClaudeKey) ClaudeKey = DictateKey;
+        DictateKey = vk;
+    }
 }
 
 internal sealed class DictionaryFix

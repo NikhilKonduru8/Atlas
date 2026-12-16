@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Atlas.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>Atlas</Product>
     <Description>Atlas for Windows: on-device dictation, Claude on your screen, Claude Code status.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

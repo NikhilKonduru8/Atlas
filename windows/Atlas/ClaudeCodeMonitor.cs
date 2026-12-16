@@ -41,7 +41,7 @@ internal sealed class ClaudeCodeMonitor
     public const string HookFlag = "--atlas-hook";
     /// <summary>How long the hook waits for an Allow/Deny click before deferring to Claude's own prompt.</summary>
     public const int ApprovalWindowSeconds = 25;
-    public const string InstanceMutexName = @"Local\Atlas.Windows.App";
+    public static readonly string InstanceMutexName = @"Local\Atlas.Windows.App" + Paths.InstanceSuffix;
 
     public static string AtlasDir => Path.Combine(Paths.Home, ".atlas");
     public static string EventsDir => Path.Combine(AtlasDir, "claude-events");
@@ -529,6 +529,8 @@ internal static class HookRunner
         try
         {
             input ??= new StreamReader(Console.OpenStandardInput(), Encoding.UTF8).ReadToEnd();
+            // Wispr only: nothing is watching Claude Code, so don't queue events or hold up permission prompts.
+            if (Settings.Reload().WisprOnly) return 0;
             Directory.CreateDirectory(ClaudeCodeMonitor.EventsDir);
             Directory.CreateDirectory(ClaudeCodeMonitor.ResponsesDir);
             // Milliseconds, zero-padded, so events sort in the order they happened.

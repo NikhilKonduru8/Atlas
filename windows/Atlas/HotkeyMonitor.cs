@@ -137,7 +137,7 @@ internal sealed class HotkeyMonitor : IDisposable
         // Ctrl+Shift+Space → Text Actions (fires when the modifiers are released, so Atlas can copy cleanly).
         if (vk == 0x20)
         {
-            if (isDown && Settings.Data.TextActionsEnabled && IsTextActionChordHeld())
+            if (isDown && Settings.Data.TextActionsActive && IsTextActionChordHeld())
             {
                 textActionPending = true;
                 swallowSpaceUp = true;
@@ -163,7 +163,7 @@ internal sealed class HotkeyMonitor : IDisposable
         return false;
     }
 
-    private static bool IsHoldKey(int vk) => vk == Settings.Data.DictateKey || vk == Settings.Data.ClaudeKey;
+    private static bool IsHoldKey(int vk) => vk == Settings.Data.DictateKey || vk == Settings.Data.ActiveClaudeKey;
 
     private static bool IsMenuLikeKey(uint vk) => vk is 0xA4 or 0xA5 or 0x5B or 0x5C;
 
@@ -172,7 +172,7 @@ internal sealed class HotkeyMonitor : IDisposable
 
     private bool ShouldSwallow(uint vk)
     {
-        int dictate = Settings.Data.DictateKey, claude = Settings.Data.ClaudeKey;
+        int dictate = Settings.Data.DictateKey, claude = Settings.Data.ActiveClaudeKey;
         // The Claude key while the dictate key is held (the Claude chord), or an Alt/Win dictate key on its own.
         if (vk == claude && down.Contains((uint)dictate) && down.All(k => k == dictate)) return true;
         if (vk == dictate && down.Count == 0) return true;
@@ -201,7 +201,7 @@ internal sealed class HotkeyMonitor : IDisposable
 
     private void UpdateHoldState()
     {
-        uint dictateKey = (uint)Settings.Data.DictateKey, claudeKey = (uint)Settings.Data.ClaudeKey;
+        uint dictateKey = (uint)Settings.Data.DictateKey, claudeKey = (uint)Settings.Data.ActiveClaudeKey;
         bool primary = down.Contains(dictateKey);
         bool secondary = down.Contains(claudeKey);
         bool otherModifiers = down.Any(k => k != dictateKey && k != claudeKey);

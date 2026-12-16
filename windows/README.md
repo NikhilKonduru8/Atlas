@@ -36,6 +36,15 @@ Atlas lives in the system tray. Closing the window keeps it running; quit from t
 
 The dictation and Claude keys can be changed to Right Ctrl, Right Alt or Right Shift in **Wispr**.
 
+**Notch or pill.** Under **Wispr → Dictation indicator**, dictation can show in the island at the top (Notch) or as a small capsule at the bottom of the screen (Pill). Claude always uses the island.
+
+**Wispr only.** If you only want dictation, turn on **Wispr only**. The switch is at the top of the Wispr page, and also in the tray menu.
+- Atlas restarts with just the keyboard hook, the microphone and the on-device model.
+- The island, Claude, Claude Code Notch, Shelf and Text Actions are never started, so they use no CPU or memory. Idle CPU drops about 8×.
+- Most of Atlas's memory is the speech model itself, which dictation needs.
+- Claude Code hooks return immediately in this mode.
+- Turn the switch off to get everything back.
+
 ## Claude Code Notch
 
 Turn it on in **Claude Code Notch**. Atlas adds hooks to `%USERPROFILE%\.claude\settings.json` next to any you already have (it keeps a backup and never edits yours). You then see a timer while Claude Code works, a "needs you" state with **Allow / Deny** for permission requests, and a ✓ with the time when it's done. Click to jump back to the session's window. The hooks run Atlas directly (no shell) and in the background, so Claude Code never waits on them, except while a permission prompt is showing.
