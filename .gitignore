@@ -30,3 +30,4 @@ windows/dist/
 *.user
 windows/AtlasDictate/bin/
 windows/AtlasDictate/obj/
+windows/dist-dictate/

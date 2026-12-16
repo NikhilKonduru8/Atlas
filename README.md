@@ -18,6 +18,10 @@
   <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/Atlas-Windows.exe">⬇ Windows 10/11</a> ·
   <a href="https://github.com/NikhilKonduru8/Atlas/releases">all releases</a>
   <br>
+  <b>Just want dictation?</b> <a href="#atlas-dictate-dictation-only">Atlas Dictate</a>:
+  <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-macOS.zip">⬇ Mac</a> ·
+  <a href="https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-Windows.exe">⬇ Windows</a>
+  <br>
   <a href="#install">Mac install steps</a> · <a href="windows/README.md">Windows guide</a>
 </p>
 
@@ -97,6 +101,21 @@ Requires macOS 14+ on Apple Silicon. On Windows, see the [Windows guide](windows
 3. Open Atlas.
 
 Downloaded builds are ad-hoc signed, so after installing a newer version macOS may ask for the permissions below again.
+
+### Atlas Dictate (dictation only)
+
+Atlas Dictate is a lighter app that does one thing: on-device Parakeet dictation into any app. It has no Claude, no notch, no shelf and no API key.
+
+- **Same keys:** hold the dictate key (**Right ⌘** on Mac, **Right Ctrl** on Windows) and talk, double-tap for hands-free, **Esc** to cancel.
+- While you talk, a small pill at the bottom of the screen shows a live waveform.
+- **Settings:** dictate key, microphone (Windows), history, your personal dictionary, and launch at sign-in (Windows).
+
+| | |
+|---|---|
+| **Mac** | Download **[AtlasDictate-macOS.zip](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-macOS.zip)**, unzip, drag **Atlas Dictate.app** into Applications, and open it the same way as Atlas (**Open Anyway**, step 2 above). Then allow Microphone, Accessibility and Input Monitoring. Build from source with `./build-dictate.sh` (`--install` puts it in /Applications). |
+| **Windows** | Download **[AtlasDictate-Windows.exe](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-Windows.exe)** and run it (**More info → Run anyway** if SmartScreen asks). It lives in the tray. |
+
+It shares the speech model with Atlas, so if you already have Atlas it starts without downloading anything.
 
 ### Build from source
 

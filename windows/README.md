@@ -13,6 +13,16 @@ Dictation, Claude on your screen, Claude Code status, a clipboard shelf and text
 
 Atlas lives in the system tray. Closing the window keeps it running; quit from the tray icon. **General → Launch Atlas when I sign in** starts it with Windows.
 
+### Only want dictation?
+
+**[⬇ Download AtlasDictate-Windows.exe](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-Windows.exe)**. It is the same Parakeet dictation and the same keys, with nothing else and no API key.
+
+- Hold **Right Ctrl** and talk. Double-tap for hands-free. **Esc** cancels.
+- A small pill at the bottom of the screen shows that it's listening.
+- Its settings: dictate key, microphone, history, personal dictionary, and launch at sign-in.
+- It can run next to Atlas and uses the same speech model download. If you keep both, give them different dictate keys.
+- The source is in [`AtlasDictate/`](AtlasDictate).
+
 ## Shortcuts
 
 | | |
