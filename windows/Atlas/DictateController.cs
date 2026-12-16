@@ -107,7 +107,7 @@ internal sealed class DictateController
             this.handsFree = handsFree;
             var startedAt = DateTime.UtcNow;
             recordingStartedAt = startedAt;
-            if (handsFree) pill.Listening($"Hands-free · tap {KeyName} to finish");
+            if (handsFree) pill.Listening(Keys.HandsFreeFinishHint);
             else
             {
                 // Audio starts at once (no lost words); the pill waits a beat so quick

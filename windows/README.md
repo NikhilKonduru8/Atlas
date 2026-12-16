@@ -45,6 +45,8 @@ The dictation and Claude keys can be changed to Right Ctrl, Right Alt or Right S
 - Claude Code hooks return immediately in this mode.
 - Turn the switch off to get everything back.
 
+**Pick any key.** In Wispr-only mode and in Atlas Dictate, click any shortcut (Dictate, Hands-free, Cancel) and press the key you want: F-keys, Caps Lock, Pause, Insert, any modifier. Hands-free can be its own key (press to start, press again to finish) instead of a double-tap.
+
 ## Claude Code Notch
 
 Turn it on in **Claude Code Notch**. Atlas adds hooks to `%USERPROFILE%\.claude\settings.json` next to any you already have (it keeps a backup and never edits yours). You then see a timer while Claude Code works, a "needs you" state with **Allow / Deny** for permission requests, and a ✓ with the time when it's done. Click to jump back to the session's window. The hooks run Atlas directly (no shell) and in the background, so Claude Code never waits on them, except while a permission prompt is showing.

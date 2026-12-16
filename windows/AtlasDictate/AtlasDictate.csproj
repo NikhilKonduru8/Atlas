@@ -40,6 +40,7 @@
     <Compile Include="..\Atlas\Wispr.cs" Link="Shared\Wispr.cs" />
     <Compile Include="..\Atlas\UiKit.cs" Link="Shared\UiKit.cs" />
     <Compile Include="..\Atlas\Pill.cs" Link="Shared\Pill.cs" />
+    <Compile Include="..\Atlas\KeyNames.cs" Link="Shared\KeyNames.cs" />
     <Compile Include="..\Atlas\DictateController.cs" Link="Shared\DictateController.cs" />
     <Compile Include="..\Atlas\DictateWindow.cs" Link="Shared\DictateWindow.cs" />
   </ItemGroup>

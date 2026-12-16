@@ -9,10 +9,10 @@ namespace Atlas;
 /// makes Windows drop the hook). It tells right modifiers from left ones and never blocks keys,
 /// except the Text Actions shortcut (Ctrl+Shift+Space), which it consumes.
 ///
-/// - Hold the dictate key (Right Ctrl) → dictation
-/// - Double-tap it → hands-free dictation; tap again to finish
+/// - Hold the dictate key (Right Ctrl by default; any key can be picked) → dictation
+/// - Double-tap it → hands-free dictation; tap again to finish (or a separate hands-free key, if one is set)
 /// - Hold dictate key + Claude key (Right Alt) → ask Claude (adding it mid-hold upgrades the recording)
-/// - Esc → cancel
+/// - Esc (or the chosen cancel key) → cancel
 /// </summary>
 internal sealed class HotkeyMonitor : IDisposable
 {
@@ -48,7 +48,21 @@ internal sealed class HotkeyMonitor : IDisposable
 
     private static readonly uint[] ModifierKeys = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
+    // Picking a shortcut: the next key pressed is reported instead of acting (hook thread reads, UI thread sets).
+    private volatile Action<int>? capture;
+    private uint captureVk;
+    private bool handsFreeKeyDown;
+
     public HotkeyMonitor(Dispatcher ui) => this.ui = ui;
+
+    /// <summary>The next key pressed (any key) goes to <paramref name="onKey"/> on the UI thread, and nothing else sees it.</summary>
+    public void CaptureNextKey(Action<int> onKey)
+    {
+        captureVk = 0;
+        capture = onKey;
+    }
+
+    public void CancelCapture() => capture = null;
 
     public void EndHandsFree() => IsHandsFree = false;
 
@@ -111,6 +125,56 @@ internal sealed class HotkeyMonitor : IDisposable
         if (vk == 0x12) vk = (info.flags & LLKHF_EXTENDED) != 0 ? 0xA5u : 0xA4u;
         if (vk == 0x10) vk = info.scanCode == 0x36 ? 0xA1u : 0xA0u;
 
+        // Picking a shortcut in settings: report the key, swallow its press and release.
+        if (capture is { } onKey)
+        {
+            if (isDown)
+            {
+                if (captureVk == 0)
+                {
+                    captureVk = vk;
+                    Post(() => onKey((int)vk));
+                }
+            }
+            else
+            {
+                if (ModifierKeys.Contains(vk)) { down.Remove(vk); swallowed.Remove(vk); }
+                if (vk == captureVk) capture = null;
+            }
+            return true;
+        }
+
+        // A separate hands-free key: press to start, press again to finish. Apps never see it.
+        int handsFreeKey = Settings.Data.HandsFreeKey;
+        if (handsFreeKey != 0 && vk == handsFreeKey)
+        {
+            if (isDown && !handsFreeKeyDown)
+            {
+                handsFreeKeyDown = true;
+                if (IsHandsFree)
+                {
+                    IsHandsFree = false;
+                    Post(() => HandsFreeStop?.Invoke());
+                }
+                else if (holdState == HoldState.None)
+                {
+                    IsHandsFree = true;
+                    Post(() => DoubleTap?.Invoke());
+                }
+            }
+            else if (!isDown) handsFreeKeyDown = false;
+            return true;
+        }
+
+        // A dictate (or Claude) key that isn't a modifier (F8, Caps Lock, Pause…): held like one, and
+        // swallowed so it doesn't type or toggle anything while you talk.
+        if (!ModifierKeys.Contains(vk) && IsHoldKey((int)vk))
+        {
+            bool changedOther = isDown ? down.Add(vk) : down.Remove(vk);
+            if (changedOther) UpdateHoldState();
+            return true;
+        }
+
         if (ModifierKeys.Contains(vk))
         {
             // Alt / Win used as a hold key is swallowed (apps never see it) when it's pressed as part of
@@ -124,6 +188,7 @@ internal sealed class HotkeyMonitor : IDisposable
             }
             else swallow = swallowed.Remove(vk);
             bool changed = isDown ? down.Add(vk) : down.Remove(vk);
+            if (isDown && changed && vk == Settings.Data.CancelKey) Post(() => Escape?.Invoke());
             if (isDown && changed && (vk == 0xA4 || vk == 0xA5) && IsHoldKey((int)vk))
                 Post(Input.MaskAltMenu); // a lone Alt release would otherwise open the app's menu bar
             if (changed)
@@ -152,7 +217,7 @@ internal sealed class HotkeyMonitor : IDisposable
 
         if (isDown)
         {
-            if (vk == 0x1B) Post(() => Escape?.Invoke());
+            if (vk == Settings.Data.CancelKey) Post(() => Escape?.Invoke());
             else if (holdState != HoldState.None)
             {
                 // A real key pressed while holding (Ctrl+C with the right hand…): a shortcut, not push-to-talk.
@@ -266,7 +331,8 @@ internal sealed class HotkeyMonitor : IDisposable
             var now = DateTime.UtcNow;
             if (now - pressStartedAt <= MaxTapDuration)
             {
-                if (now - lastTapEndedAt <= MaxGapBetweenTaps)
+                // Double-tap starts hands-free unless a separate hands-free key is set.
+                if (Settings.Data.HandsFreeKey == 0 && now - lastTapEndedAt <= MaxGapBetweenTaps)
                 {
                     lastTapEndedAt = DateTime.MinValue;
                     IsHandsFree = true;

@@ -230,7 +230,7 @@ internal sealed class AppController
     private static string? ListeningHint(bool handsFree, bool redirect)
     {
         if (redirect) return "Interrupted · tell Claude what to do instead";
-        if (handsFree) return $"Hands-free · tap {DictateKeyName} to finish";
+        if (handsFree) return Keys.HandsFreeFinishHint;
         return null;
     }
 

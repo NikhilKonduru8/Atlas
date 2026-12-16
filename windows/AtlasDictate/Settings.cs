@@ -54,6 +54,10 @@ internal sealed class SettingsData
     /// <summary>Hold to dictate. Virtual-key code of a right-side modifier.</summary>
     public int DictateKey { get; set; } = Keys.RControl;
     public int MicrophoneDevice { get; set; } = -1; // -1 = Windows default
+    /// <summary>Press to start hands-free dictation and again to finish. 0 = double-tap the dictate key instead.</summary>
+    public int HandsFreeKey { get; set; }
+    /// <summary>Cancels dictation (Esc by default).</summary>
+    public int CancelKey { get; set; } = 0x1B;
     public bool HistoryEnabled { get; set; } = true;
     public bool LaunchAtLogin { get; set; }
     public string Tab { get; set; } = "overview";
@@ -134,5 +138,10 @@ internal static class Keys
         (RShift, "Right Shift"),
     ];
 
-    public static string Name(int vk) => HoldChoices.FirstOrDefault(c => c.Vk == vk).Name ?? $"Key {vk}";
+    public static string Name(int vk) => KeyNames.Of(vk);
+
+    /// <summary>What finishes hands-free dictation: the hands-free key if one is set, else a tap of the dictate key.</summary>
+    public static string HandsFreeFinishHint => Settings.Data.HandsFreeKey != 0
+        ? $"Hands-free · press {Name(Settings.Data.HandsFreeKey)} to finish"
+        : $"Hands-free · tap {Name(Settings.Data.DictateKey)} to finish";
 }

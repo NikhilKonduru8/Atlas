@@ -32,8 +32,11 @@ internal sealed class DictateWindow : Window
 
         controller.StatusChanged += OnStatus;
         controller.History.Entries.CollectionChanged += OnHistory;
+        // Picking a shortcut stops if you click away.
+        Deactivated += (_, _) => StopCapture();
         Closed += (_, _) =>
         {
+            controller.Hotkeys.CancelCapture();
             controller.StatusChanged -= OnStatus;
             controller.History.Entries.CollectionChanged -= OnHistory;
         };
@@ -163,24 +166,136 @@ internal sealed class DictateWindow : Window
 
     private UIElement Overview()
     {
-        var key = Keys.Name(Settings.Data.DictateKey);
-        var shortcuts = Card("Shortcuts",
-            Ui.ShortcutRow("Dictate · hold, talk, let go", key),
-            Ui.ShortcutRow("Hands-free · double-tap, tap again to finish", key, key),
-            Ui.ShortcutRow("Cancel", "Esc"));
-
-        var keyPicker = LabeledRow("Dictate key", Ui.Pills(Keys.HoldChoices.Select(c => (c.Vk.ToString(), c.Name)), Settings.Data.DictateKey.ToString(), v =>
+        var data = Settings.Data;
+        var dictate = Keys.Name(data.DictateKey);
+        var handsFree = data.HandsFreeKey == 0
+            ? BindRow("handsfree", "Hands-free · double-tap, tap again to finish", [dictate, dictate])
+            : BindRow("handsfree", "Hands-free · press to start, press again to finish", [Keys.Name(data.HandsFreeKey)],
+                TextLink("Use double-tap instead", () => { Settings.Update(s => s.HandsFreeKey = 0); Render(); }));
+        var rows = new List<UIElement>
         {
-            Settings.Update(s => s.SetDictateKey(int.Parse(v)));
+            BindRow("dictate", "Dictate · hold, talk, let go", [dictate]),
+            handsFree,
+            BindRow("cancel", "Cancel", [data.CancelKey == 0 ? "None" : Keys.Name(data.CancelKey)]),
+        };
+        var help = Ui.Text("Click a shortcut, then press the key you want. Any key works: F-keys, Caps Lock, Pause, Insert, or any modifier like Right Alt.", 11.5, Theme.Tertiary, wrap: true);
+        var reset = TextLink("Reset to defaults", () =>
+        {
+            Settings.Update(s => { s.SetDictateKey(Keys.RControl); s.HandsFreeKey = 0; s.CancelKey = 0x1B; });
             Render();
-        }));
+        });
+        var footer = Ui.Stack(Orientation.Vertical, 6, help, reset);
+        var typing = new[] { data.DictateKey, data.HandsFreeKey }.Where(k => k != 0 && KeyNames.IsTypingKey(k)).Select(Keys.Name).ToList();
+        if (typing.Count > 0)
+            footer.Children.Insert(0, Ui.Text($"{string.Join(" and ", typing)} won't type while {Program.ProductName} is running, because it's a shortcut.", 11.5, Theme.Orange, wrap: true));
+        rows.Add(footer);
+        var shortcuts = Card("Shortcuts", rows.ToArray());
+
         var indicator = LabeledRow("Dictation indicator", Ui.Pills([("pill", "Pill"), ("notch", "Notch")], Settings.Data.DictationIndicator,
             v => Settings.Update(s => s.DictationIndicator = v)));
-        var keys = Card("Key, microphone & indicator", keyPicker, MicrophonePicker(), indicator,
+        var keys = Card("Microphone & indicator", MicrophonePicker(), indicator,
             Ui.Text("Pill: a small capsule at the bottom of the screen. Notch: a black notch at the top.", 11.5, Theme.Tertiary, wrap: true));
 
         return Page(shortcuts, keys,
             Note("Speech is transcribed on this PC by NVIDIA Parakeet. Audio is never saved or sent anywhere. Your words are pasted where your cursor is, and your clipboard is put back afterwards."));
+    }
+
+    // ── Picking shortcuts ─────────────────────────────────────────────────
+
+    /// <summary>The shortcut being picked ("dictate", "handsfree", "cancel"), while waiting for a key.</summary>
+    private string? capturing;
+
+    /// <summary>A shortcut row whose keys are a button: click it, then press any key.</summary>
+    private FrameworkElement BindRow(string slot, string description, string[] keys, UIElement? extra = null)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = Ui.Stack(Orientation.Vertical, 2, Ui.Text(description, 12.5, Theme.Secondary));
+        if (extra != null) label.Children.Add(extra);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(label);
+
+        bool waiting = capturing == slot;
+        var caps = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (waiting) caps.Children.Add(Ui.Text("Press a key…", 12, Theme.Blue, FontWeights.Medium));
+        else foreach (var k in keys) caps.Children.Add(Ui.Keycap(k));
+        var button = new Border
+        {
+            Child = caps,
+            Padding = new Thickness(8, 4, 4, 4),
+            MinWidth = 96,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = waiting ? Theme.Blue : Brushes.Transparent,
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            ToolTip = waiting ? "Press the key you want (click again to keep the current one)" : "Click to change",
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        button.MouseEnter += (_, _) => { if (!waiting) button.Background = Theme.Hover; };
+        button.MouseLeave += (_, _) => button.Background = Brushes.Transparent;
+        button.MouseLeftButtonUp += (_, _) => { if (capturing == slot) StopCapture(); else StartCapture(slot); };
+        Grid.SetColumn(button, 1);
+        grid.Children.Add(button);
+        return grid;
+    }
+
+    private static FrameworkElement TextLink(string text, Action onClick)
+    {
+        var link = Ui.Text(text, 11.5, Theme.Blue);
+        link.Cursor = Cursors.Hand;
+        link.HorizontalAlignment = HorizontalAlignment.Left;
+        link.MouseLeftButtonUp += (_, _) => onClick();
+        return link;
+    }
+
+    private void StartCapture(string slot)
+    {
+        capturing = slot;
+        controller.Hotkeys.CaptureNextKey(vk => { if (capturing == slot) Assign(slot, vk); });
+        Render();
+    }
+
+    private void StopCapture()
+    {
+        if (capturing == null) return;
+        capturing = null;
+        controller.Hotkeys.CancelCapture();
+        Render();
+    }
+
+    /// <summary>Gives <paramref name="slot"/> the key; a shortcut that already used it takes this one's old key.</summary>
+    private void Assign(string slot, int vk)
+    {
+        capturing = null;
+        Settings.Update(s =>
+        {
+            int dictate = s.DictateKey, hands = s.HandsFreeKey, cancel = s.CancelKey;
+            switch (slot)
+            {
+                case "dictate":
+                    if (vk == hands) s.HandsFreeKey = 0; // hands-free goes back to double-tap
+                    if (vk == cancel) s.CancelKey = dictate;
+                    s.SetDictateKey(vk);
+                    break;
+                case "handsfree":
+                    if (vk == dictate) { s.HandsFreeKey = 0; break; } // the dictate key itself = double-tap
+                    if (vk == cancel) s.CancelKey = hands != 0 && hands != vk ? hands : 0;
+                    s.HandsFreeKey = vk;
+                    break;
+                case "cancel":
+                    if (vk == dictate)
+                    {
+                        if (cancel == 0) return; // the dictate key needs a key to swap to
+                        s.SetDictateKey(cancel);
+                    }
+                    if (vk == hands) s.HandsFreeKey = 0;
+                    s.CancelKey = vk;
+                    break;
+            }
+        });
+        Render();
     }
 
     private static UIElement MicrophonePicker()
