@@ -114,41 +114,7 @@ final class ClaudeCodeMonitor: ObservableObject {
         try FileManager.default.createDirectory(at: Self.responsesDir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.atlasDir.path)
-        let waitSteps = Int(Self.notchApprovalWindow * 5)
-        let approvals = Self.approvalsEnabled ? "1" : "0"
-        let script = """
-        #!/bin/sh
-        # Atlas: forwards Claude Code hook events to the Atlas notch. Prints nothing (so Claude's
-        # behavior is unchanged), except an Allow/Deny decision that YOU click in the notch.
-        dir="$HOME/.atlas/claude-events"
-        resp="$HOME/.atlas/claude-responses"
-        mkdir -p "$dir" "$resp" 2>/dev/null
-        id="$(date +%s)-$$"
-        f="$dir/$id-$1.json"
-        cat > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" 2>/dev/null
-
-        # Permission request: wait briefly for an Allow/Deny click in the notch, only if Atlas is running.
-        if [ "$1" = "attention" ] && [ "\(approvals)" = "1" ] && pgrep -xq Atlas; then
-          answer="${resp:?}/${id:?}"
-          i=0
-          while [ $i -lt \(waitSteps) ]; do
-            if [ -f "$answer" ]; then
-              d=$(cat "$answer" 2>/dev/null); rm -f "$answer"
-              if [ "$d" = "allow" ]; then
-                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
-              elif [ "$d" = "deny" ]; then
-                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the Atlas notch."}}}'
-              fi
-              exit 0
-            fi
-            sleep 0.2; i=$((i+1))
-          done
-        fi
-        exit 0
-
-        """
-        try script.write(to: Self.scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: Self.scriptURL.path)
+        try Self.writeHookScript()
 
         try editSettings { hooks in
             for (event, kind, matcher) in Self.hookEvents {
@@ -177,6 +143,78 @@ final class ClaudeCodeMonitor: ObservableObject {
         }
         try? FileManager.default.removeItem(at: Self.scriptURL)
         hooksInstalled = false
+    }
+
+    /// The hook script. Writing it never touches ~/.claude/settings.json.
+    private static func writeHookScript() throws {
+        let waitSteps = Int(notchApprovalWindow * 5)
+        let approvals = approvalsEnabled ? "1" : "0"
+        let script = """
+        #!/bin/sh
+        # Atlas: forwards Claude Code hook events to the Atlas notch. Prints nothing (so Claude's
+        # behavior is unchanged), except an Allow/Deny decision that YOU click in the notch.
+
+        # Atlas is in Wispr-only mode (Claude Code Notch is off): do nothing, return at once.
+        if [ -f "$HOME/.atlas/wispr-only" ]; then
+          cat > /dev/null 2>&1
+          exit 0
+        fi
+
+        dir="$HOME/.atlas/claude-events"
+        resp="$HOME/.atlas/claude-responses"
+        mkdir -p "$dir" "$resp" 2>/dev/null
+        id="$(date +%s)-$$"
+        f="$dir/$id-$1.json"
+        cat > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" 2>/dev/null
+
+        # Permission request: wait briefly for an Allow/Deny click in the notch, only if Atlas is running.
+        if [ "$1" = "attention" ] && [ "\(approvals)" = "1" ] && pgrep -xq Atlas; then
+          answer="${resp:?}/${id:?}"
+          i=0
+          while [ $i -lt \(waitSteps) ]; do
+            if [ -f "$answer" ]; then
+              d=$(cat "$answer" 2>/dev/null); rm -f "$answer"
+              if [ "$d" = "allow" ]; then
+                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+              elif [ "$d" = "deny" ]; then
+                printf '%s' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the Atlas notch."}}}'
+              fi
+              exit 0
+            fi
+            # Wispr-only mode switched on while waiting: stop waiting.
+            [ -f "$HOME/.atlas/wispr-only" ] && exit 0
+            sleep 0.2; i=$((i+1))
+          done
+        fi
+        exit 0
+
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+    }
+
+    // MARK: Wispr only
+
+    private static let wisprOnlyFlagURL = atlasDir.appendingPathComponent("wispr-only")
+
+    /// Called at launch. In Wispr-only mode nothing reads the hook events, so a flag file makes the
+    /// hook script exit immediately (no event files pile up, no permission prompt waits on the
+    /// notch). The script is refreshed so an older copy learns to check the flag. The user's
+    /// ~/.claude/settings.json is never edited here.
+    static func setWisprOnlyFlag(_ on: Bool) {
+        let fileManager = FileManager.default
+        guard on else {
+            try? fileManager.removeItem(at: wisprOnlyFlagURL)
+            return
+        }
+        // Only relevant if Atlas's hook script exists (Claude Code Notch was turned on at some point).
+        guard fileManager.fileExists(atPath: scriptURL.path) else { return }
+        fileManager.createFile(atPath: wisprOnlyFlagURL.path, contents: Data())
+        try? writeHookScript()
+        // Drop events nobody will read; the monitor starts fresh when Wispr only is turned off.
+        if let names = try? fileManager.contentsOfDirectory(atPath: eventsDir.path) {
+            for name in names { try? fileManager.removeItem(at: eventsDir.appendingPathComponent(name)) }
+        }
     }
 
     /// Reads ~/.claude/settings.json, lets `change` edit only the "hooks" object, writes it back.

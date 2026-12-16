@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+// MARK: - Setting
+
+/// Where dictation feedback shows.
+/// - `notch`: a small black tab at the top-center, drawn like the notch (under the camera housing).
+/// - `pill`: a small capsule at the bottom-center of the screen.
+enum DictationIndicator: String, CaseIterable {
+    case notch, pill
+
+    static let key = "dictationIndicator"
+    static let defaultValue: DictationIndicator = .pill
+
+    static var current: DictationIndicator {
+        UserDefaults.standard.string(forKey: key).flatMap(DictationIndicator.init(rawValue:)) ?? defaultValue
+    }
+}
+
 // MARK: - Model
 
 enum PillPhase: Equatable {
@@ -28,6 +44,11 @@ final class PillModel: ObservableObject {
 
     @Published var phase: PillPhase = .hidden
     @Published var levels: [Float] = Array(repeating: 0, count: PillModel.barCount)
+    /// `.notch` = drawn like the notch at the top; `.pill` = capsule at the bottom.
+    @Published var style: DictationIndicator = .pill
+    /// Camera-housing size on the current screen (top style only).
+    @Published var notchWidth: CGFloat = 185
+    @Published var notchHeight: CGFloat = 32
 
     func pushLevel(_ level: Float) {
         levels.removeFirst()
@@ -41,15 +62,25 @@ final class PillModel: ObservableObject {
 
 // MARK: - Window controller
 
-/// A small click-through pill at the bottom-center of the screen you're working on.
-/// The panel is ordered out whenever the pill is hidden, so nothing draws while idle.
+/// One small click-through panel on the screen you're working on (the one with the mouse):
+/// bottom-center capsule, or a notch-like tab at the top, per the "Dictation indicator" setting.
+/// The panel is ordered out whenever it's hidden, so nothing draws while idle.
 @MainActor
 final class DictationPillController {
     let model = PillModel()
     private let panel: NSPanel
     private var hideGeneration = 0
-    /// Fixed canvas; the pill sits at its bottom and sizes itself inside it.
+    /// Fixed canvas; the pill sizes itself inside it (top edge for `.notch`, bottom for `.pill`).
     private static let canvasSize = NSSize(width: 640, height: 150)
+
+    /// Where and how the pill is drawn. Changing it while visible moves the panel.
+    private var style: DictationIndicator = .pill {
+        didSet {
+            guard style != oldValue else { return }
+            model.style = style
+            if panel.isVisible { reposition() }
+        }
+    }
 
     init() {
         panel = NSPanel(
@@ -64,7 +95,7 @@ final class DictationPillController {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.sharingType = .none // never shows up in screenshots or screen recordings
-        panel.level = .statusBar
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1) // above the menu bar
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         let hostingView = NSHostingView(rootView: DictationPillView(model: model))
         // The pill animates its size; keep the window fixed so AppKit never chases it.
@@ -74,6 +105,7 @@ final class DictationPillController {
 
     func show(_ phase: PillPhase) {
         hideGeneration += 1
+        style = DictationIndicator.current
         if !panel.isVisible {
             reposition()
             panel.orderFrontRegardless()
@@ -105,17 +137,36 @@ final class DictationPillController {
         }
     }
 
-    /// Bottom-center of the screen with the mouse (where you're working), above the Dock.
+    /// The screen with the mouse (where you're working): top-center under the camera housing for
+    /// `.notch`, bottom-center above the Dock for `.pill`.
     private func reposition() {
         let mouse = NSEvent.mouseLocation
         let mouseScreen = NSScreen.screens.first { $0.frame.contains(mouse) }
         guard let screen = mouseScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
         let size = Self.canvasSize
-        panel.setFrame(
-            NSRect(x: visible.midX - size.width / 2, y: visible.minY + 16, width: size.width, height: size.height),
-            display: true
-        )
+        switch style {
+        case .notch:
+            if screen.safeAreaInsets.top > 0,
+               let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+                model.notchWidth = screen.frame.width - left.width - right.width
+                model.notchHeight = screen.safeAreaInsets.top
+            } else {
+                // No camera housing: a compact black tab under the menu bar's top edge.
+                model.notchWidth = 24
+                model.notchHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
+            }
+            panel.setFrame(
+                NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+                       width: size.width, height: size.height),
+                display: true
+            )
+        case .pill:
+            let visible = screen.visibleFrame
+            panel.setFrame(
+                NSRect(x: visible.midX - size.width / 2, y: visible.minY + 16, width: size.width, height: size.height),
+                display: true
+            )
+        }
     }
 }
 
@@ -124,7 +175,22 @@ final class DictationPillController {
 struct DictationPillView: View {
     @ObservedObject var model: PillModel
 
+    private static let wingWidth: CGFloat = 64
+
     var body: some View {
+        Group {
+            if model.style == .notch {
+                notchLayout
+            } else {
+                pillLayout
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: model.phase)
+    }
+
+    // MARK: Bottom capsule
+
+    private var pillLayout: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if model.phase != .hidden {
@@ -135,21 +201,14 @@ struct DictationPillView: View {
         .padding(.horizontal, 40) // the widest the pill gets; longer text wraps
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: model.phase)
     }
 
     private var pill: some View {
         HStack(spacing: 9) {
             leading
-            trailing
+            pillTrailing
             if let text = model.phase.detailText {
-                Text(text)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .id(text)
+                detail(text)
             }
         }
         .padding(.horizontal, 14)
@@ -164,6 +223,63 @@ struct DictationPillView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
         )
+    }
+
+    // MARK: Top, like the notch
+
+    private var notchLayout: some View {
+        VStack(spacing: 0) {
+            if model.phase != .hidden {
+                notchBody
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Black, flush with the top edge, square top corners and rounded bottom corners; the
+    /// icon and waveform sit either side of the camera housing, any message underneath.
+    private var notchBody: some View {
+        let text = model.phase.detailText
+        let compact = model.notchWidth + Self.wingWidth * 2 + 20
+        let width = text == nil ? compact : max(compact, 380)
+        let radius: CGFloat = text == nil ? 12 : 18
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                leading.frame(width: Self.wingWidth, alignment: .leading)
+                Spacer(minLength: 0) // the camera housing sits here
+                notchTrailing.frame(width: Self.wingWidth, alignment: .trailing)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: model.notchHeight)
+
+            if let text {
+                detail(text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 12)
+            }
+        }
+        .frame(width: width)
+        .background(
+            NotchShape(bottomRadius: radius)
+                .fill(Color.black)
+                .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+        )
+    }
+
+    // MARK: Pieces
+
+    private func detail(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.white.opacity(0.9))
+            .multilineTextAlignment(.leading)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            .id(text)
     }
 
     @ViewBuilder private var leading: some View {
@@ -198,7 +314,7 @@ struct DictationPillView: View {
         }
     }
 
-    @ViewBuilder private var trailing: some View {
+    @ViewBuilder private var pillTrailing: some View {
         switch model.phase {
         case .listening:
             WaveformBars(levels: model.levels)
@@ -208,6 +324,44 @@ struct DictationPillView: View {
         default:
             EmptyView()
         }
+    }
+
+    /// The notch wing is narrower: the last six levels, like the full app's notch bubble.
+    @ViewBuilder private var notchTrailing: some View {
+        switch model.phase {
+        case .listening:
+            WaveformBars(levels: Array(model.levels.suffix(6)))
+                .animation(.easeOut(duration: 0.08), value: model.levels)
+        case .transcribing, .working:
+            SpinnerArc()
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// Rectangle flush with the top edge of the screen, rounded at the bottom like the notch.
+struct NotchShape: Shape {
+    var bottomRadius: CGFloat
+
+    var animatableData: CGFloat {
+        get { bottomRadius }
+        set { bottomRadius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let radius = min(bottomRadius, rect.height / 2, rect.width / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: rect.maxY),
+                          control: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - radius),
+                          control: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

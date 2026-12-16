@@ -207,6 +207,8 @@ struct OverviewPage: View {
                 ShortcutRow(title: "Cancel", detail: nil) { Keycap("esc") }
             }
 
+            DictationIndicatorCard()
+
             Card(title: "Speech model") {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -249,6 +251,33 @@ struct OverviewPage: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.tertiary)
                 .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Where dictation feedback shows: a notch-like tab at the top, or a pill at the bottom.
+struct DictationIndicatorCard: View {
+    @AppStorage(DictationIndicator.key) private var indicator = DictationIndicator.defaultValue.rawValue
+
+    var body: some View {
+        Card(title: "Dictation indicator") {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Show dictation in")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(indicator == DictationIndicator.notch.rawValue
+                         ? "A small black tab at the top of the screen, under the camera, like the notch."
+                         : "A small pill at the bottom of the screen shows the waveform, ✓ and errors.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                SegmentedPills(options: [(DictationIndicator.notch.rawValue, "Notch"), (DictationIndicator.pill.rawValue, "Pill")],
+                               selection: $indicator)
+                    .frame(width: 180)
+            }
         }
     }
 }
@@ -441,6 +470,34 @@ struct PillButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+struct SegmentedPills: View {
+    let options: [(value: String, label: String)]
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.value) { option in
+                let selected = selection == option.value
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.black : Theme.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(selected ? Color.white : Color.clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: selection)
     }
 }
 
