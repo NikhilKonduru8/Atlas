@@ -9,7 +9,7 @@ namespace Atlas;
 internal static class Program
 {
     private static readonly string ShowEventName = @"Local\Atlas.Windows.Show" + Paths.InstanceSuffix;
-    public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.4.0";
+    public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.4.1";
     public const string ProductName = "Atlas";
     public const bool IsDictateApp = false;
     private const string RestartFlag = "--restart-from";

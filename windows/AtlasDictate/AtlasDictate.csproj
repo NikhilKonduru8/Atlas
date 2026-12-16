@@ -17,7 +17,7 @@
     <ApplicationManifest>..\Atlas\app.manifest</ApplicationManifest>
     <ApplicationIcon>..\Atlas\Assets\Atlas.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>Atlas Dictate</Product>
     <Description>Atlas Dictate: hold a key, talk, and your words are typed. On-device Parakeet speech-to-text.</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
