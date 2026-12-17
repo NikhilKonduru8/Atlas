@@ -1,15 +1,16 @@
-# Builds Atlas.app on a GitHub macOS runner.
-# - Pull requests: build only, to check the Mac app still compiles.
-# - Run by hand (Actions → "macOS app" → Run workflow): build and attach Atlas-macOS.zip to a release.
+# Builds Atlas.app and Atlas Dictate.app (dictation only) on a GitHub macOS runner.
+# - Pull requests: build only, to check both Mac apps still compile.
+# - Run by hand (Actions → "macOS app" → Run workflow): build and attach Atlas-macOS.zip and
+#   AtlasDictate-macOS.zip (plus .dmg disk images of both) to a release.
 name: macOS app
 
 on:
   pull_request:
-    paths: ["Sources/**", "Support/**", "Package.swift", "Package.resolved", "build.sh", ".github/workflows/macos-app.yml"]
+    paths: ["Sources/**", "Support/**", "Package.swift", "Package.resolved", "build.sh", "build-dictate.sh", ".github/workflows/macos-app.yml"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach Atlas-macOS.zip to"
+        description: "Release tag to attach Atlas-macOS.zip and AtlasDictate-macOS.zip to"
         required: true
 
 permissions:
@@ -32,18 +33,44 @@ jobs:
       - name: Build Atlas.app
         run: ./build.sh
 
-      - name: Zip the app
-        run: ditto -c -k --sequesterRsrc --keepParent build/Atlas.app Atlas-macOS.zip
+      - name: Build Atlas Dictate.app
+        run: bash build-dictate.sh
 
-      - name: Keep the build as a workflow artifact
+      - name: Zip the apps
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/Atlas.app Atlas-macOS.zip
+          ditto -c -k --sequesterRsrc --keepParent "build/Atlas Dictate.app" AtlasDictate-macOS.zip
+
+      - name: Make disk images (open, drag to Applications)
+        run: |
+          make_dmg() {
+            local app="$1" out="$2" stage
+            stage=$(mktemp -d)
+            ditto "build/$app.app" "$stage/$app.app"
+            ln -s /Applications "$stage/Applications"
+            # hdiutil is occasionally "busy" on CI runners: retry.
+            for i in 1 2 3 4 5; do
+              hdiutil create -volname "$app" -srcfolder "$stage" -ov -format UDZO "$out" && return 0
+              sleep 5
+            done
+            return 1
+          }
+          make_dmg "Atlas" Atlas-macOS.dmg
+          make_dmg "Atlas Dictate" AtlasDictate-macOS.dmg
+
+      - name: Keep the builds as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Atlas-macOS
-          path: Atlas-macOS.zip
+          path: |
+            Atlas-macOS.zip
+            AtlasDictate-macOS.zip
+            Atlas-macOS.dmg
+            AtlasDictate-macOS.dmg
 
       - name: Attach to the release
         if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: gh release upload "$TAG" Atlas-macOS.zip --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" Atlas-macOS.zip AtlasDictate-macOS.zip Atlas-macOS.dmg AtlasDictate-macOS.dmg --clobber --repo "$GITHUB_REPOSITORY"

@@ -21,6 +21,10 @@ final class HotkeyMonitor {
     private var optionShiftArmedAt: Date?
     var onHandsFreeStop: (() -> Void)?
 
+    /// Wispr only: Right ⌘ dictates and that's all. No Claude chord (Right ⌥ counts as a normal
+    /// shortcut modifier) and no ⌥⇧ Text Actions tap.
+    var dictationOnly = false
+
     private(set) var isRunning = false
     private var eventTap: CFMachPort?
     private var holdState: HoldState = .none
@@ -78,7 +82,7 @@ final class HotkeyMonitor {
         switch type {
         case .flagsChanged:
             updateHoldState(from: event.flags)
-            updateOptionShift(from: event.flags)
+            if !dictationOnly { updateOptionShift(from: event.flags) }
         case .keyDown:
             optionShiftArmedAt = nil // ⌥⇧ + a key is a normal shortcut / special character
             if event.getIntegerValueField(.keyboardEventKeycode) == Self.escapeKeyCode {
@@ -101,6 +105,18 @@ final class HotkeyMonitor {
         let leftCommand = raw & Self.leftCommandBit != 0
         let otherModifiers = flags.contains(.maskShift) || flags.contains(.maskControl)
             || leftOption || leftCommand
+
+        if dictationOnly {
+            // Right ⌘ alone → dictate; any ⌥ (either side) makes it a shortcut.
+            let desired: HoldState = rightCommand && !otherModifiers && !rightOption ? .dictate : .none
+            if holdState != .none && desired == .none && rightCommand {
+                lastTapEndedAt = .distantPast
+                setHoldState(.none, interrupted: true)
+                return
+            }
+            setHoldState(desired, interrupted: false)
+            return
+        }
 
         // Right ⌘ alone → dictate. Right ⌘ + Right ⌥ → Claude (adding ⌥ mid-hold upgrades).
         // Once in Claude mode, stay there until both keys are released, in whatever order.

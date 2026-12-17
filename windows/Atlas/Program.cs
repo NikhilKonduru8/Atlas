@@ -8,8 +8,37 @@ namespace Atlas;
 
 internal static class Program
 {
-    private const string ShowEventName = @"Local\Atlas.Windows.Show";
-    public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.3.0";
+    private static readonly string ShowEventName = @"Local\Atlas.Windows.Show" + Paths.InstanceSuffix;
+    public static string Version => typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.4.1";
+    public const string ProductName = "Atlas";
+    public const bool IsDictateApp = false;
+    private const string RestartFlag = "--restart-from";
+
+    /// <summary>
+    /// Switches Wispr-only mode and restarts Atlas, so the parts that are off are never created in the new
+    /// process (nothing left idling in memory).
+    /// </summary>
+    public static void SetWisprOnly(bool on)
+    {
+        if (Settings.Data.WisprOnly == on) return;
+        Settings.Update(s => s.WisprOnly = on);
+        Log.Info($"Wispr only {(on ? "on" : "off")}: restarting");
+        try
+        {
+            if (Environment.ProcessPath is { } exe)
+                Process.Start(new ProcessStartInfo(exe, $"{RestartFlag} {Environment.ProcessId}") { UseShellExecute = false });
+        }
+        catch (Exception ex) { Log.Error("Couldn't restart Atlas", ex); }
+        Application.Current.Shutdown();
+    }
+
+    /// <summary>After a mode switch, wait for the old Atlas to finish quitting so this one can take over.</summary>
+    private static void WaitForPreviousInstance(string[] args)
+    {
+        int i = Array.IndexOf(args, RestartFlag);
+        if (i < 0 || i + 1 >= args.Length || !int.TryParse(args[i + 1], out var pid)) return;
+        try { using var old = Process.GetProcessById(pid); old.WaitForExit(15000); } catch { }
+    }
 
     /// <summary>Claude Code pipes a JSON event with "hook_event_name" on stdin; a normal launch has no stdin.</summary>
     private static (string Kind, string Input)? ReadHookInput()
@@ -36,6 +65,7 @@ internal static class Program
         // A Claude Code version that ignores the hook's "args" starts Atlas with none: recognize the hook from stdin.
         if (args.Length == 0 && ReadHookInput() is { } hook) return HookRunner.Run(hook.Kind, hook.Input);
 
+        WaitForPreviousInstance(args);
         using var instance = new Mutex(true, ClaudeCodeMonitor.InstanceMutexName, out bool first);
         if (!first)
         {
@@ -53,7 +83,8 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Unhandled exception", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("Unobserved task exception", e.Exception); e.SetObserved(); };
 
-        Log.Info($"Atlas {Version} starting");
+        Log.Info($"Atlas {Version} starting{(Settings.Data.WisprOnly ? " (Wispr only)" : "")}");
+        if (Settings.Data.WisprOnly) return RunWisprOnly(app, args);
         var controller = new AppController(app.Dispatcher);
         SettingsWindow? window = null;
         void ShowWindow()
@@ -73,6 +104,44 @@ internal static class Program
         Startup.Sync();
 
         // A second launch (or clicking the shortcut again) opens the window.
+        var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        var listener = new Thread(() =>
+        {
+            while (showEvent.WaitOne()) app.Dispatcher.BeginInvoke(ShowWindow);
+        }) { IsBackground = true, Name = "Atlas show listener" };
+        listener.Start();
+
+        if (!args.Contains("--background")) app.Dispatcher.BeginInvoke(ShowWindow);
+        app.Run();
+        controller.Stop();
+        Log.Info("Atlas quit");
+        return 0;
+    }
+
+    /// <summary>
+    /// Wispr only: just the keyboard hook, microphone, on-device model, the small listening pill and the
+    /// dictation window. The island, Claude, Claude Code Notch, Shelf and Text Actions are never created.
+    /// </summary>
+    private static int RunWisprOnly(Application app, string[] args)
+    {
+        var controller = new DictateController(app.Dispatcher);
+        DictateWindow? window = null;
+        void ShowWindow()
+        {
+            if (window == null)
+            {
+                window = new DictateWindow(controller);
+                window.Closed += (_, _) => window = null;
+                window.Show();
+            }
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            window.Activate();
+        }
+
+        using var tray = new Tray(ShowWindow, null, () => app.Shutdown());
+        controller.Start();
+        Startup.Sync();
+
         var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         var listener = new Thread(() =>
         {
@@ -112,7 +181,7 @@ internal sealed class Tray : IDisposable
 {
     private readonly System.Windows.Forms.NotifyIcon icon;
 
-    public Tray(Action open, Action startFresh, Action quit)
+    public Tray(Action open, Action? startFresh, Action quit)
     {
         System.Drawing.Icon? appIcon = null;
         try
@@ -123,13 +192,16 @@ internal sealed class Tray : IDisposable
         catch (Exception ex) { Log.Error("Tray icon", ex); }
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Open Atlas", null, (_, _) => open());
-        menu.Items.Add("Start a fresh Claude conversation", null, (_, _) => startFresh());
+        if (startFresh != null) menu.Items.Add("Start a fresh Claude conversation", null, (_, _) => startFresh());
+        var wisprOnly = new System.Windows.Forms.ToolStripMenuItem("Wispr only (just dictation)") { Checked = Settings.Data.WisprOnly };
+        wisprOnly.Click += (_, _) => Program.SetWisprOnly(!Settings.Data.WisprOnly);
+        menu.Items.Add(wisprOnly);
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Quit Atlas", null, (_, _) => quit());
         icon = new System.Windows.Forms.NotifyIcon
         {
             Icon = appIcon ?? System.Drawing.SystemIcons.Application,
-            Text = "Atlas",
+            Text = Settings.Data.WisprOnly ? "Atlas · Wispr only" : "Atlas",
             ContextMenuStrip = menu,
             Visible = true,
         };

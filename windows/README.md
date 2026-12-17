@@ -13,6 +13,16 @@ Dictation, Claude on your screen, Claude Code status, a clipboard shelf and text
 
 Atlas lives in the system tray. Closing the window keeps it running; quit from the tray icon. **General → Launch Atlas when I sign in** starts it with Windows.
 
+### Only want dictation?
+
+**[⬇ Download AtlasDictate-Windows.exe](https://github.com/NikhilKonduru8/Atlas/releases/latest/download/AtlasDictate-Windows.exe)**. It is the same Parakeet dictation and the same keys, with nothing else and no API key.
+
+- Hold **Right Ctrl** and talk. Double-tap for hands-free. **Esc** cancels.
+- A small pill at the bottom of the screen shows that it's listening.
+- Its settings: dictate key, microphone, history, personal dictionary, and launch at sign-in.
+- It can run next to Atlas and uses the same speech model download. If you keep both, give them different dictate keys.
+- The source is in [`AtlasDictate/`](AtlasDictate).
+
 ## Shortcuts
 
 | | |
@@ -25,6 +35,17 @@ Atlas lives in the system tray. Closing the window keeps it running; quit from t
 | Hover the top centre of the screen | The Shelf: your recent copies and parked files. |
 
 The dictation and Claude keys can be changed to Right Ctrl, Right Alt or Right Shift in **Wispr**.
+
+**Notch or pill.** Under **Wispr → Dictation indicator**, dictation can show in the island at the top (Notch) or as a small capsule at the bottom of the screen (Pill). Claude always uses the island.
+
+**Wispr only.** If you only want dictation, turn on **Wispr only**. The switch is at the top of the Wispr page, and also in the tray menu.
+- Atlas restarts with just the keyboard hook, the microphone and the on-device model.
+- The island, Claude, Claude Code Notch, Shelf and Text Actions are never started, so they use no CPU or memory. Idle CPU drops about 8×.
+- Most of Atlas's memory is the speech model itself, which dictation needs.
+- Claude Code hooks return immediately in this mode.
+- Turn the switch off to get everything back.
+
+**Pick any key.** In Wispr-only mode and in Atlas Dictate, click any shortcut (Dictate, Hands-free, Cancel) and press the key you want: F-keys, Caps Lock, Pause, Insert, any modifier. Hands-free can be its own key (press to start, press again to finish) instead of a double-tap.
 
 ## Claude Code Notch
 

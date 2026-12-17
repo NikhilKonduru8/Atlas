@@ -29,7 +29,7 @@ struct SettingsView: View {
             Rectangle().fill(Theme.hairline).frame(width: 1)
             ScrollView(showsIndicators: false) {
                 Group {
-                    switch AtlasSection(rawValue: selection) ?? .wispr {
+                    switch currentSection {
                     case .wispr: WisprPage(controller: controller)
                     case .claudeNotch: ClaudeNotchPage(monitor: controller.claudeMonitor)
                     case .shelf: ShelfPage(shelf: controller.shelf)
@@ -50,6 +50,13 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshPermissions()
         }
+    }
+
+    /// In Wispr-only mode only the Wispr page and General exist; anything else falls back to Wispr.
+    private var currentSection: AtlasSection {
+        let section = AtlasSection(rawValue: selection) ?? .wispr
+        if controller.wisprOnly && section != .wispr && section != .general { return .wispr }
+        return section
     }
 }
 
@@ -77,20 +84,24 @@ struct AtlasSidebar: View {
             .padding(.bottom, 18)
 
             SidebarHeading("Tools")
-            SidebarItem(title: "Wispr", subtitle: "Dictation & Claude", isSelected: selection == AtlasSection.wispr.rawValue) {
+            SidebarItem(title: "Wispr", subtitle: controller.wisprOnly ? "Dictation only" : "Dictation & Claude",
+                        isSelected: isSelected(.wispr)) {
                 Image(systemName: "waveform").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             } action: { selection = AtlasSection.wispr.rawValue }
-            SidebarItem(title: "Claude Code Notch", subtitle: "Status in your notch",
-                        isSelected: selection == AtlasSection.claudeNotch.rawValue) {
-                ClaudeCritter(scurrying: false).scaleEffect(0.85)
-            } action: { selection = AtlasSection.claudeNotch.rawValue }
-            SidebarItem(title: "Shelf", subtitle: "Clipboard & files", isSelected: selection == AtlasSection.shelf.rawValue) {
-                Image(systemName: "tray.full").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            } action: { selection = AtlasSection.shelf.rawValue }
-            SidebarItem(title: "Text Actions", subtitle: "Explain, rewrite, translate",
-                        isSelected: selection == AtlasSection.textActions.rawValue) {
-                Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            } action: { selection = AtlasSection.textActions.rawValue }
+            // Wispr only: the other tools are off, so their pages are hidden.
+            if !controller.wisprOnly {
+                SidebarItem(title: "Claude Code Notch", subtitle: "Status in your notch",
+                            isSelected: selection == AtlasSection.claudeNotch.rawValue) {
+                    ClaudeCritter(scurrying: false).scaleEffect(0.85)
+                } action: { selection = AtlasSection.claudeNotch.rawValue }
+                SidebarItem(title: "Shelf", subtitle: "Clipboard & files", isSelected: selection == AtlasSection.shelf.rawValue) {
+                    Image(systemName: "tray.full").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                } action: { selection = AtlasSection.shelf.rawValue }
+                SidebarItem(title: "Text Actions", subtitle: "Explain, rewrite, translate",
+                            isSelected: selection == AtlasSection.textActions.rawValue) {
+                    Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                } action: { selection = AtlasSection.textActions.rawValue }
+            }
 
             Spacer()
 
@@ -102,6 +113,13 @@ struct AtlasSidebar: View {
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.background)
+    }
+
+    /// The Wispr item also stays highlighted when a hidden page was selected before Wispr only.
+    private func isSelected(_ section: AtlasSection) -> Bool {
+        if selection == section.rawValue { return true }
+        guard controller.wisprOnly, section == .wispr else { return false }
+        return selection != AtlasSection.general.rawValue
     }
 }
 
@@ -196,18 +214,18 @@ struct PageHeader<Icon: View>: View {
 struct WisprPage: View {
     @ObservedObject var controller: AppController
     @AppStorage("wisprTab") private var tab = "overview"
-    @State private var apiKeyDraft = ""
-    @State private var hasSavedKey = Keychain.loadAPIKey() != nil
-    @State private var justSaved = false
-    @AppStorage("effort") private var effort = "medium"
-    @AppStorage("model") private var model = ClaudeAgent.defaultModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: "Wispr", subtitle: "Dictate anywhere, or have Claude see and control your screen.",
+            PageHeader(title: "Wispr",
+                       subtitle: controller.wisprOnly
+                           ? "Dictate anywhere. Everything else in Atlas is off."
+                           : "Dictate anywhere, or have Claude see and control your screen.",
                        trailing: AnyView(ModelBadge(status: controller.speechModelStatus))) {
                 Image(systemName: "waveform").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
             }
+
+            WisprOnlyCard(controller: controller)
 
             SegmentedPills(options: [("overview", "Overview"), ("history", "History"), ("dictionary", "Dictionary")],
                            selection: $tab)
@@ -230,61 +248,142 @@ struct WisprPage: View {
                 ShortcutRow(title: "Hands-free dictation", detail: "double-tap, tap to finish") {
                     Keycap("right ⌘"); Keycap("right ⌘")
                 }
-                Divider().overlay(Theme.hairline)
-                ShortcutRow(title: "Ask Claude or have it do anything", detail: "hold both · again to interrupt") {
-                    Keycap("right ⌘"); Text("+").foregroundStyle(Theme.tertiary); Keycap("right ⌥")
+                if !controller.wisprOnly {
+                    Divider().overlay(Theme.hairline)
+                    ShortcutRow(title: "Ask Claude or have it do anything", detail: "hold both · again to interrupt") {
+                        Keycap("right ⌘"); Text("+").foregroundStyle(Theme.tertiary); Keycap("right ⌥")
+                    }
                 }
                 Divider().overlay(Theme.hairline)
                 ShortcutRow(title: "Stop", detail: nil) { Keycap("esc") }
             }
 
-            Card(title: "Claude") {
-                VStack(alignment: .leading, spacing: 8) {
-                    FieldLabel("API key")
-                    HStack(spacing: 10) {
-                        SecureField("", text: $apiKeyDraft,
-                                    prompt: Text(hasSavedKey ? "Saved in Keychain · paste to replace" : "sk-ant-…")
-                                        .foregroundColor(Theme.tertiary))
-                            .modifier(BlackField())
-                        PillButton(title: justSaved ? "Saved" : "Save", primary: true) {
-                            let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else { return }
-                            hasSavedKey = Keychain.saveAPIKey(trimmed)
-                            apiKeyDraft = ""
-                            justSaved = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { justSaved = false }
-                        }
-                        .disabled(apiKeyDraft.isEmpty)
-                        .opacity(apiKeyDraft.isEmpty && !justSaved ? 0.4 : 1)
-                    }
-                    if hasSavedKey { StatusText(ok: true, text: "Key saved") }
-                }
+            DictationIndicatorCard(wisprOnly: controller.wisprOnly)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    FieldLabel("Model")
-                    SegmentedPills(
-                        options: [("claude-haiku-5-5", "Haiku 5.5"),
-                                  ("claude-sonnet-5-5", "Sonnet 5.5"),
-                                  ("claude-opus-5-5", "Opus 5.5")],
-                        selection: $model
-                    )
-                    Text(modelHint)
+            if !controller.wisprOnly {
+                ClaudeSettingsCard()
+            }
+
+            Text(controller.wisprOnly
+                 ? "Speech never leaves your Mac."
+                 : "Speech never leaves your Mac. Only Claude requests (right ⌘ + ⌥) go to Claude.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.tertiary)
+                .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// The "Wispr only" switch. Flipping it relaunches Atlas so the parts that are off never start.
+struct WisprOnlyCard: View {
+    @ObservedObject var controller: AppController
+
+    var body: some View {
+        Card(title: "Mode") {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Wispr only — just dictation")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text("Turns off the notch, Claude, Claude Code Notch, Shelf and Text Actions so they use no memory or CPU. Atlas restarts to apply.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 12)
+                BlackSwitch(isOn: Binding(get: { controller.wisprOnly },
+                                          set: { controller.setWisprOnly($0) }))
+            }
+        }
+    }
+}
 
-                VStack(alignment: .leading, spacing: 8) {
-                    FieldLabel("Effort")
-                    SegmentedPills(options: [("low", "Fast"), ("medium", "Balanced"), ("high", "Careful")],
-                                   selection: $effort)
+/// Where dictation feedback shows: in the notch, or a pill at the bottom of the screen.
+struct DictationIndicatorCard: View {
+    let wisprOnly: Bool
+    @AppStorage(DictationIndicator.key) private var indicator = DictationIndicator.defaultValue.rawValue
+
+    var body: some View {
+        Card(title: "Dictation indicator") {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Show dictation in")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text)
+                    Text(hint)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 12)
+                SegmentedPills(options: [(DictationIndicator.notch.rawValue, "Notch"), (DictationIndicator.pill.rawValue, "Pill")],
+                               selection: $indicator)
+                    .frame(width: 180)
+            }
+        }
+    }
+
+    private var hint: String {
+        if indicator == DictationIndicator.pill.rawValue {
+            return "A small pill at the bottom of the screen shows the waveform, ✓ and errors."
+        }
+        return wisprOnly
+            ? "A small black tab at the top of the screen, under the camera, like the notch."
+            : "The waveform, ✓ and errors appear in the notch."
+            + " Claude and Claude Code always use the notch."
+    }
+}
+
+/// Claude API key, model and effort (hidden in Wispr-only mode, so the Keychain isn't even read).
+struct ClaudeSettingsCard: View {
+    @State private var apiKeyDraft = ""
+    @State private var hasSavedKey = Keychain.loadAPIKey() != nil
+    @State private var justSaved = false
+    @AppStorage("effort") private var effort = "medium"
+    @AppStorage("model") private var model = ClaudeAgent.defaultModel
+
+    var body: some View {
+        Card(title: "Claude") {
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("API key")
+                HStack(spacing: 10) {
+                    SecureField("", text: $apiKeyDraft,
+                                prompt: Text(hasSavedKey ? "Saved in Keychain · paste to replace" : "sk-ant-…")
+                                    .foregroundColor(Theme.tertiary))
+                        .modifier(BlackField())
+                    PillButton(title: justSaved ? "Saved" : "Save", primary: true) {
+                        let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        hasSavedKey = Keychain.saveAPIKey(trimmed)
+                        apiKeyDraft = ""
+                        justSaved = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { justSaved = false }
+                    }
+                    .disabled(apiKeyDraft.isEmpty)
+                    .opacity(apiKeyDraft.isEmpty && !justSaved ? 0.4 : 1)
+                }
+                if hasSavedKey { StatusText(ok: true, text: "Key saved") }
             }
 
-            Text("Speech never leaves your Mac. Only Claude requests (right ⌘ + ⌥) go to Claude.")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.tertiary)
-                .padding(.horizontal, 4)
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("Model")
+                SegmentedPills(
+                    options: [("claude-haiku-5-5", "Haiku 5.5"),
+                              ("claude-sonnet-5-5", "Sonnet 5.5"),
+                              ("claude-opus-5-5", "Opus 5.5")],
+                    selection: $model
+                )
+                Text(modelHint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("Effort")
+                SegmentedPills(options: [("low", "Fast"), ("medium", "Balanced"), ("high", "Careful")],
+                               selection: $effort)
+            }
         }
     }
 
@@ -406,9 +505,11 @@ struct GeneralPage: View {
                 Divider().overlay(Theme.hairline)
                 PermissionRow(title: "Input Monitoring", reason: "Notice the right ⌘ / ⌥ shortcuts",
                               granted: controller.permissions.inputMonitoring, anchor: "Privacy_ListenEvent")
-                Divider().overlay(Theme.hairline)
-                PermissionRow(title: "Screen Recording", reason: "See your screen when you ask Claude",
-                              granted: controller.permissions.screenRecording, anchor: "Privacy_ScreenCapture")
+                if !controller.wisprOnly {
+                    Divider().overlay(Theme.hairline)
+                    PermissionRow(title: "Screen Recording", reason: "See your screen when you ask Claude",
+                                  granted: controller.permissions.screenRecording, anchor: "Privacy_ScreenCapture")
+                }
                 HStack {
                     Spacer()
                     Button("Refresh") { controller.refreshPermissions() }
@@ -418,8 +519,10 @@ struct GeneralPage: View {
                 }
             }
 
-            Card(title: "Look") {
-                NotchGlowRow()
+            if !controller.wisprOnly {
+                Card(title: "Look") {
+                    NotchGlowRow()
+                }
             }
 
             Card(title: "About") {
