@@ -343,6 +343,27 @@ struct ClaudeSettingsCard: View {
     @AppStorage("model") private var model = ClaudeAgent.defaultModel
 
     var body: some View {
+        if FriendBuild.isLocked { lockedCard } else { fullCard }
+    }
+
+    /// Friend build: the key is built in and the model is fixed, so neither is shown or editable.
+    private var lockedCard: some View {
+        Card(title: "Claude") {
+            VStack(alignment: .leading, spacing: 8) {
+                StatusText(ok: true, text: "Set up for you · Haiku 5.5")
+                Text("Claude is ready to use. No API key needed.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiary)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                FieldLabel("Effort")
+                SegmentedPills(options: [("low", "Fast"), ("medium", "Balanced"), ("high", "Careful")],
+                               selection: $effort)
+            }
+        }
+    }
+
+    private var fullCard: some View {
         Card(title: "Claude") {
             VStack(alignment: .leading, spacing: 8) {
                 FieldLabel("API key")

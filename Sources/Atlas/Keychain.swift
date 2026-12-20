@@ -1,12 +1,14 @@
 import Foundation
 import Security
 
-/// Stores the Anthropic API key in the user's login Keychain (never in a file or the binary).
+/// Stores the Anthropic API key in the user's login Keychain (never in a file or the binary),
+/// except in a friend build, which has one built in (see FriendBuild).
 enum Keychain {
     private static let service = "local.atlas.assistant"
     private static let account = "anthropic-api-key"
 
     static func loadAPIKey() -> String? {
+        if let key = FriendBuild.embeddedKey { return key }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

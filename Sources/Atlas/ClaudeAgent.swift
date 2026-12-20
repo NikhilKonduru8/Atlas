@@ -29,6 +29,7 @@ final class ClaudeAgent {
     }
 
     static var model: String {
+        if let locked = FriendBuild.lockedModel { return locked }
         let saved = UserDefaults.standard.string(forKey: "model") ?? ""
         return saved.isEmpty ? defaultModel : saved
     }
