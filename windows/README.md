@@ -64,7 +64,15 @@ cd windows\Atlas
 dotnet run
 ```
 
-Package the single-file exe:
+Build both apps as single-file exes, run their checks, and install Atlas with shortcuts:
+
+```powershell
+cd windows
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Or package just Atlas by hand:
 
 ```powershell
 cd windows\Atlas

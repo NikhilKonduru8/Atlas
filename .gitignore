@@ -32,3 +32,6 @@ windows/AtlasDictate/bin/
 windows/AtlasDictate/obj/
 windows/dist-dictate/
 dist-mac/
+# Disk images: a built-in-key build must never be committed
+*.dmg
+*.dmg.enc
