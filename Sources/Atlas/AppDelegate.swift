@@ -89,22 +89,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let handsFreeHint = NSMenuItem(title: "Double-tap right ⌘: hands-free dictation (tap again to finish)", action: nil, keyEquivalent: "")
         handsFreeHint.isEnabled = false
         menu.addItem(handsFreeHint)
-        let agentHint = NSMenuItem(title: "Hold right ⌘ + right ⌥: ask Claude (again while it works to redirect it)", action: nil, keyEquivalent: "")
-        agentHint.isEnabled = false
-        menu.addItem(agentHint)
+        if !controller.wisprOnly {
+            let agentHint = NSMenuItem(title: "Hold right ⌘ + right ⌥: ask Claude (again while it works to redirect it)", action: nil, keyEquivalent: "")
+            agentHint.isEnabled = false
+            menu.addItem(agentHint)
+        }
         let escHint = NSMenuItem(title: "Esc: stop what Atlas is doing", action: nil, keyEquivalent: "")
         escHint.isEnabled = false
         menu.addItem(escHint)
         menu.addItem(.separator())
 
-        let newChat = NSMenuItem(title: "Forget Conversation", action: #selector(resetConversation), keyEquivalent: "")
-        newChat.target = self
-        menu.addItem(newChat)
+        // Checkmark toggle; Atlas relaunches to apply it.
+        let wisprOnlyItem = NSMenuItem(title: "Wispr Only (just dictation)", action: #selector(toggleWisprOnly), keyEquivalent: "")
+        wisprOnlyItem.target = self
+        wisprOnlyItem.state = controller.wisprOnly ? .on : .off
+        wisprOnlyItem.toolTip = "Turns off the notch, Claude, Claude Code Notch, Shelf and Text Actions. Atlas restarts to apply."
+        menu.addItem(wisprOnlyItem)
+        menu.addItem(.separator())
+
+        if !controller.wisprOnly {
+            let newChat = NSMenuItem(title: "Forget Conversation", action: #selector(resetConversation), keyEquivalent: "")
+            newChat.target = self
+            menu.addItem(newChat)
+        }
         let settings = NSMenuItem(title: "Open Atlas…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(NSMenuItem(title: "Quit Atlas", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    @objc private func toggleWisprOnly() {
+        controller.setWisprOnly(!controller.wisprOnly)
     }
 
     @objc private func resetConversation() {

@@ -1,22 +1,32 @@
-# Builds Atlas.app on a GitHub macOS runner.
-# - Pull requests: build only, to check the Mac app still compiles.
-# - Run by hand (Actions → "macOS app" → Run workflow): build and attach Atlas-macOS.zip to a release.
+# Builds Atlas.app and Atlas Dictate.app (dictation only) on a GitHub macOS runner.
+# - Pull requests: build only, to check both Mac apps still compile.
+# - Run by hand (Actions → "macOS app" → Run workflow): build and attach Atlas-macOS.zip and
+#   AtlasDictate-macOS.zip (plus .dmg disk images of both) to a release.
+# - Run by hand with "friend_build": build one Atlas with an API key built in (from the
+#   ATLAS_FRIEND_API_KEY secret) and the model locked to Haiku. Its disk image is encrypted with
+#   the ATLAS_FRIEND_ARTIFACT_PASSWORD secret before upload, kept for a day, and never released.
 name: macOS app
 
 on:
   pull_request:
-    paths: ["Sources/**", "Support/**", "Package.swift", "Package.resolved", "build.sh", ".github/workflows/macos-app.yml"]
+    paths: ["Sources/**", "Support/**", "Package.swift", "Package.resolved", "build.sh", "build-dictate.sh", ".github/workflows/macos-app.yml"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach Atlas-macOS.zip to"
-        required: true
+        description: "Release tag to attach Atlas-macOS.zip and AtlasDictate-macOS.zip to"
+        required: false
+        default: ""
+      friend_build:
+        description: "Build only a friend copy (built-in key, Haiku only, encrypted, not released)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: ${{ !inputs.friend_build }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -32,18 +42,113 @@ jobs:
       - name: Build Atlas.app
         run: ./build.sh
 
-      - name: Zip the app
-        run: ditto -c -k --sequesterRsrc --keepParent build/Atlas.app Atlas-macOS.zip
+      - name: Build Atlas Dictate.app
+        run: bash build-dictate.sh
 
-      - name: Keep the build as a workflow artifact
+      - name: Zip the apps
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent build/Atlas.app Atlas-macOS.zip
+          ditto -c -k --sequesterRsrc --keepParent "build/Atlas Dictate.app" AtlasDictate-macOS.zip
+
+      - name: Make disk images (open, drag to Applications)
+        run: |
+          make_dmg() {
+            local app="$1" out="$2" stage
+            stage=$(mktemp -d)
+            ditto "build/$app.app" "$stage/$app.app"
+            ln -s /Applications "$stage/Applications"
+            # hdiutil is occasionally "busy" on CI runners: retry.
+            for i in 1 2 3 4 5; do
+              hdiutil create -volname "$app" -srcfolder "$stage" -ov -format UDZO "$out" && return 0
+              sleep 5
+            done
+            return 1
+          }
+          make_dmg "Atlas" Atlas-macOS.dmg
+          make_dmg "Atlas Dictate" AtlasDictate-macOS.dmg
+
+      - name: Keep the builds as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Atlas-macOS
-          path: Atlas-macOS.zip
+          path: |
+            Atlas-macOS.zip
+            AtlasDictate-macOS.zip
+            Atlas-macOS.dmg
+            AtlasDictate-macOS.dmg
 
       - name: Attach to the release
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: gh release upload "$TAG" Atlas-macOS.zip --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" Atlas-macOS.zip AtlasDictate-macOS.zip Atlas-macOS.dmg AtlasDictate-macOS.dmg --clobber --repo "$GITHUB_REPOSITORY"
+
+  friend:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.friend_build }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode (Swift 6.2+ needed)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+
+      - name: Build in the key and lock the model to Haiku
+        env:
+          KEY: ${{ secrets.ATLAS_FRIEND_API_KEY }}
+          PW: ${{ secrets.ATLAS_FRIEND_ARTIFACT_PASSWORD }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PW" ]; then
+            echo "::error::Set the ATLAS_FRIEND_API_KEY and ATLAS_FRIEND_ARTIFACT_PASSWORD secrets first."
+            exit 1
+          fi
+          python3 - <<'EOF'
+          import os, secrets
+          path = "Sources/Atlas/FriendBuild.swift"
+          key = os.environ["KEY"].strip().encode()
+          pad = secrets.token_bytes(len(key))
+          enc = bytes(a ^ b for a, b in zip(key, pad))
+          nums = lambda b: ", ".join(str(x) for x in b)
+          src = open(path).read()
+          for old, new in [
+              ('static let lockedModel: String? = nil', 'static let lockedModel: String? = "claude-haiku-5-5"'),
+              ('private static let pad: [UInt8] = []', 'private static let pad: [UInt8] = [' + nums(pad) + ']'),
+              ('private static let data: [UInt8] = []', 'private static let data: [UInt8] = [' + nums(enc) + ']'),
+          ]:
+              assert src.count(old) == 1, "FriendBuild.swift changed: " + old
+              src = src.replace(old, new)
+          open(path, "w").write(src)
+          print("Key built in (%d characters), model locked to Haiku 5.5." % len(key))
+          EOF
+
+      - name: Build Atlas.app
+        run: ./build.sh
+
+      - name: Make the disk image and encrypt it for the download
+        env:
+          PW: ${{ secrets.ATLAS_FRIEND_ARTIFACT_PASSWORD }}
+        run: |
+          stage=$(mktemp -d)
+          ditto build/Atlas.app "$stage/Atlas.app"
+          ln -s /Applications "$stage/Applications"
+          for i in 1 2 3 4 5; do
+            hdiutil create -volname "Atlas" -srcfolder "$stage" -ov -format UDZO Atlas-Friend.dmg && break
+            sleep 5
+          done
+          OPENSSL=openssl
+          BREW_SSL="$(brew --prefix openssl@3 2>/dev/null)/bin/openssl"
+          if [ -x "$BREW_SSL" ]; then OPENSSL="$BREW_SSL"; fi
+          "$OPENSSL" version
+          "$OPENSSL" enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt \
+            -in Atlas-Friend.dmg -out Atlas-Friend.dmg.enc -pass env:PW
+          rm -rf Atlas-Friend.dmg build "$stage"
+
+      - name: Keep the encrypted disk image for a day
+        uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-Friend
+          path: Atlas-Friend.dmg.enc
+          retention-days: 1

@@ -210,6 +210,9 @@ internal sealed class SettingsWindow : Window
         };
         var p = Page(
             Header("", "Wispr", "Dictate anywhere, or have Claude see and control your screen.", badge),
+            WithMargin(Ui.Card(Ui.ToggleRow("Wispr only",
+                "Just on-device dictation. Turns off the island, Claude, Claude Code Notch, Shelf and Text Actions so they use no memory or CPU. Atlas restarts to switch.",
+                false, v => { if (v) Program.SetWisprOnly(true); })), 0, 0, 0, 14),
             WithMargin(Ui.Pills([("overview", "Overview"), ("history", "History"), ("dictionary", "Dictionary")], wisprTab, v => { wisprTab = v; Render(); }), 0, 0, 0, 12));
         p.Children.Add(wisprTab switch
         {
@@ -248,7 +251,8 @@ internal sealed class SettingsWindow : Window
                 if (vk == Settings.Data.DictateKey) Settings.Data.DictateKey = Settings.Data.ClaudeKey;
                 Settings.Data.ClaudeKey = vk;
             }),
-            MicrophonePicker());
+            MicrophonePicker(),
+            IndicatorPicker());
 
         // Claude: API key, model, effort.
         bool hasKey = ApiKeyStore.Load() != null;
@@ -314,6 +318,23 @@ internal sealed class SettingsWindow : Window
             Settings.Update(_ => set(int.Parse(v)));
             Render();
         });
+        Grid.SetColumn(pills, 1);
+        grid.Children.Add(pills);
+        return grid;
+    }
+
+    /// <summary>Where dictation shows: the island at the top, or a small pill at the bottom.</summary>
+    private static UIElement IndicatorPicker()
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = Ui.Stack(Orientation.Vertical, 2, Ui.Text("Dictation indicator", 13, weight: FontWeights.Medium),
+            Ui.Text("While you dictate: the island at the top, or a small pill at the bottom. Claude always uses the island.", 11.5, Theme.Tertiary, wrap: true));
+        label.Margin = new Thickness(0, 0, 16, 0);
+        grid.Children.Add(label);
+        var pills = Ui.Pills([("notch", "Notch"), ("pill", "Pill")], Settings.Data.DictationIndicator, v => Settings.Update(s => s.DictationIndicator = v));
+        pills.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(pills, 1);
         grid.Children.Add(pills);
         return grid;

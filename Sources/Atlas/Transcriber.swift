@@ -11,16 +11,23 @@ final class Transcriber {
     var isReadySync: Bool { manager != nil }
 
     /// Downloads (first run only), compiles for the Neural Engine, and warms up the model.
+    /// `onProgress` reports download / compile progress on the main actor (first run only).
     /// Returns the load time in seconds.
-    func load() async throws -> Double {
+    func load(onProgress: (@Sendable @MainActor (DownloadProgress) -> Void)? = nil) async throws -> Double {
         let start = Date()
+        var progressHandler: (@Sendable (DownloadProgress) -> Void)?
+        if let onProgress {
+            progressHandler = { progress in
+                Task { @MainActor in onProgress(progress) }
+            }
+        }
         let models: AsrModels
         do {
             // Parakeet Ultra: FluidAudio's recommended default (v3 contract, better English accuracy).
-            models = try await AsrModels.downloadAndLoad(version: .ultra)
+            models = try await AsrModels.downloadAndLoad(version: .ultra, progressHandler: progressHandler)
             modelName = "Parakeet Ultra"
         } catch {
-            models = try await AsrModels.downloadAndLoad(version: .v3)
+            models = try await AsrModels.downloadAndLoad(version: .v3, progressHandler: progressHandler)
             modelName = "Parakeet TDT v3"
         }
         let loaded = AsrManager(config: .default)

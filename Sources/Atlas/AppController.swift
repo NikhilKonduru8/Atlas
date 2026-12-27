@@ -1,21 +1,31 @@
 import AppKit
 import AVFoundation
 import Combine
+import FluidAudio
 
 /// Central state machine: hotkeys → mic → local Parakeet → (paste | Claude agent) → notch bubble.
+///
+/// **Wispr only** mode (a setting, applied by relaunching): only dictation runs. The notch, Claude,
+/// the Claude Code monitor, the Shelf and Text Actions are never created in that process (they're
+/// all lazy and only touched when the mode is off), and feedback goes to a small pill instead.
 @MainActor
 final class AppController: ObservableObject {
     enum Mode { case dictate, agent }
+
+    nonisolated static let wisprOnlyKey = "wisprOnly"
+    /// Fixed for the life of the process: changing the setting relaunches Atlas.
+    let wisprOnly = UserDefaults.standard.bool(forKey: "wisprOnly")
 
     @Published private(set) var speechModelStatus = "Not loaded"
     @Published private(set) var permissions = Permissions.current()
 
     var onStatusChange: ((String) -> Void)?
 
-    let bubble = NotchBubbleController()
-    let cursor = AgentCursorController()
-    let visuals = VisualPanelController()
-    let claudeMonitor = ClaudeCodeMonitor()
+    // Everything below that isn't dictation is lazy, so Wispr-only mode never creates it.
+    private(set) lazy var bubble = NotchBubbleController()
+    private(set) lazy var cursor = AgentCursorController()
+    private(set) lazy var visuals = VisualPanelController()
+    private(set) lazy var claudeMonitor = ClaudeCodeMonitor()
     private var claudeMonitorSubscription: AnyCancellable?
     let history = DictationHistory()
     let dictionary = PersonalDictionary()
@@ -24,7 +34,16 @@ final class AppController: ObservableObject {
         notchSize: { [weak self] in CGSize(width: self?.bubble.model.notchWidth ?? 185, height: self?.bubble.notchHeight ?? 32) },
         notchZone: { [weak self] in self?.bubble.notchZoneRect ?? .zero }
     )
-    let textActions = TextActionsController()
+    private(set) lazy var textActions = TextActionsController()
+    /// The pill window: dictation feedback when "Dictation indicator" is Pill, and all feedback in
+    /// Wispr only. Created the first time it's needed.
+    private var pillController: WisprPillController?
+    private var pill: WisprPillController {
+        if let pillController { return pillController }
+        let created = WisprPillController()
+        pillController = created
+        return created
+    }
     private let hotkeys = HotkeyMonitor()
     private let recorder = AudioRecorder()
     private let transcriber = Transcriber()
@@ -34,6 +53,8 @@ final class AppController: ObservableObject {
     private var recordingIsHandsFree = false
     private var recordingIsRedirect = false
     private var recordingStartedAt = Date()
+    /// Where the current recording's feedback shows (chosen when it starts).
+    private var recordingRoute: FeedbackRoute = .notch
     private var hotkeyRetryTimer: Timer?
 
     /// The current transcription / agent job. `workGeneration` lets a superseded job (e.g. one the
@@ -42,12 +63,17 @@ final class AppController: ObservableObject {
     private var workGeneration = 0
     private var agentIsRunning = false
 
+    /// Wispr only, first run: the model download is shown in the pill only when there is one.
+    private var modelDownloadShown = false
+    private var downloadPercent = 0
+
     // MARK: Lifecycle
 
     func start() {
         Keyboard.startTrackingLayout()
+        hotkeys.dictationOnly = wisprOnly
         recorder.onLevel = { [weak self] level in
-            self?.bubble.model.pushLevel(level)
+            self?.pushLevel(level)
         }
         hotkeys.onHoldChange = { [weak self] from, to in
             guard let self else { return }
@@ -82,12 +108,16 @@ final class AppController: ObservableObject {
         // Always register for Input Monitoring so Atlas shows up in that list.
         if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
         installHotkeysWhenPermitted()
-        startClaudeCodeMonitor()
-        _ = shelf // starts the clipboard history and the notch drop-downs
-        textActions.start()
-        hotkeys.onOptionShiftTap = { [weak self] in self?.textActions.trigger() }
-        textActions.onNoSelection = { [weak self] in
-            self?.bubble.flash(.error(text: "Select some text first, then tap ⌥⇧."), seconds: 1.8)
+        // Tells the Claude Code hooks whether anyone is listening (they return at once in Wispr only).
+        ClaudeCodeMonitor.setWisprOnlyFlag(wisprOnly)
+        if !wisprOnly {
+            startClaudeCodeMonitor()
+            _ = shelf // starts the clipboard history and the notch drop-downs
+            textActions.start()
+            hotkeys.onOptionShiftTap = { [weak self] in self?.textActions.trigger() }
+            textActions.onNoSelection = { [weak self] in
+                self?.flashFeedback(.error(text: "Select some text first, then tap ⌥⇧."), seconds: 1.8, on: .notch)
+            }
         }
         loadSpeechModel()
         setStatus("Loading speech model…")
@@ -112,18 +142,48 @@ final class AppController: ObservableObject {
 
     private func loadSpeechModel() {
         speechModelStatus = "Loading… (first run downloads ~500 MB)"
-        bubble.show(.working(icon: .download, text: "Setting up on-device speech model…"))
+        let onProgress: (@Sendable @MainActor (DownloadProgress) -> Void)?
+        if wisprOnly {
+            onProgress = { [weak self] progress in
+                self?.handleModelProgress(progress)
+            }
+        } else {
+            onProgress = nil
+            bubble.show(.working(icon: .download, text: "Setting up on-device speech model…"))
+        }
         Task {
             do {
-                let seconds = try await transcriber.load()
+                let seconds = try await transcriber.load(onProgress: onProgress)
                 speechModelStatus = String(format: "Ready (%@, loaded in %.1fs)", transcriber.modelName, seconds)
-                bubble.flash(.done(text: "Atlas is ready. Hold right ⌘ to dictate, right ⌘⌥ for Claude."), seconds: 2.5)
+                if !wisprOnly {
+                    bubble.flash(.done(text: "Atlas is ready. Hold right ⌘ to dictate, right ⌘⌥ for Claude."), seconds: 2.5)
+                } else if modelDownloadShown {
+                    preparePill().flash(.done(text: "Speech model ready. Hold right ⌘ to dictate."), seconds: 2.5)
+                }
+                modelDownloadShown = false
                 setStatus(readyStatus)
             } catch {
                 speechModelStatus = "Failed: \(error.localizedDescription)"
-                bubble.flash(.error(text: "Speech model failed to load: \(error.localizedDescription)"), seconds: 6)
+                flashFeedback(.error(text: "Speech model failed to load: \(error.localizedDescription)"), seconds: 6, on: .notch)
                 setStatus("Speech model failed to load")
             }
+        }
+    }
+
+    /// Wispr only, first run: the model is being downloaded / compiled. Never shown when it's cached.
+    private func handleModelProgress(_ progress: DownloadProgress) {
+        guard wisprOnly, !transcriber.isReadySync, recordingMode == nil, workTask == nil else { return }
+        if case .downloading = progress.phase {
+            modelDownloadShown = true
+            // Repo loads report the download as the first half of the operation (compile is the rest).
+            let fraction = min(1, max(0, progress.fractionCompleted / 0.5))
+            downloadPercent = max(downloadPercent, Int(fraction * 100))
+            speechModelStatus = "Downloading… \(downloadPercent)% (first run, ~600 MB)"
+            preparePill().show(.working(text: "Downloading speech model… \(downloadPercent)%"))
+        } else if case .compiling = progress.phase {
+            guard modelDownloadShown else { return }
+            speechModelStatus = "Preparing for the Neural Engine…"
+            preparePill().show(.working(text: "Preparing speech model…"))
         }
     }
 
@@ -140,8 +200,84 @@ final class AppController: ObservableObject {
     }
 
     func resetConversation() {
+        guard !wisprOnly else { return }
         agent.resetConversation()
         bubble.flash(.done(text: "Starting fresh."), seconds: 1.2)
+    }
+
+    // MARK: Wispr only
+
+    /// Saves the setting and relaunches Atlas, so the parts that are off are never created.
+    func setWisprOnly(_ enabled: Bool) {
+        guard enabled != wisprOnly else { return }
+        UserDefaults.standard.set(enabled, forKey: Self.wisprOnlyKey)
+        Self.relaunch()
+    }
+
+    /// Starts a fresh copy of Atlas, then quits this one.
+    private static func relaunch() {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+            let failure = error?.localizedDescription
+            Task { @MainActor in
+                if let failure {
+                    // The setting is saved; it applies the next time Atlas starts.
+                    NSLog("Atlas: couldn't relaunch (%@). The change applies on the next launch.", failure)
+                    return
+                }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    // MARK: Feedback (notch bubble or pill)
+
+    /// Where feedback goes: the notch bubble, or the small pill window.
+    private enum FeedbackRoute { case notch, pill }
+
+    /// Dictation feedback follows the "Dictation indicator" setting; Claude always uses the notch.
+    /// In Wispr only everything goes to the pill window (the notch window is never created).
+    private func route(forDictation: Bool) -> FeedbackRoute {
+        if wisprOnly { return .pill }
+        return forDictation && DictationIndicator.current == .pill ? .pill : .notch
+    }
+
+    /// Normal mode: the pill is always the bottom capsule (the real notch is the "Notch" choice).
+    /// Wispr only: "Notch" draws the pill like the notch at the top, "Pill" is the bottom capsule.
+    private func preparePill() -> WisprPillController {
+        let pill = self.pill
+        pill.style = wisprOnly ? DictationIndicator.current : .pill
+        return pill
+    }
+
+    private func showFeedback(_ phase: BubblePhase, on route: FeedbackRoute) {
+        if wisprOnly || route == .pill {
+            if phase == .hidden { pillController?.hide() } else { preparePill().show(WisprPillPhase(phase)) }
+        } else {
+            bubble.show(phase)
+        }
+    }
+
+    private func flashFeedback(_ phase: BubblePhase, seconds: Double, on route: FeedbackRoute) {
+        if wisprOnly || route == .pill {
+            preparePill().flash(WisprPillPhase(phase), seconds: seconds)
+        } else {
+            bubble.flash(phase, seconds: seconds)
+        }
+    }
+
+    private func hideFeedback(on route: FeedbackRoute) {
+        if wisprOnly || route == .pill { pillController?.hide() } else { bubble.hide() }
+    }
+
+    private func pushLevel(_ level: Float) {
+        if wisprOnly || recordingRoute == .pill { pill.model.pushLevel(level) } else { bubble.model.pushLevel(level) }
+    }
+
+    private func resetLevels() {
+        if wisprOnly || recordingRoute == .pill { pill.model.resetLevels() } else { bubble.model.resetLevels() }
     }
 
     // MARK: Claude Code in the notch
@@ -189,6 +325,8 @@ final class AppController: ObservableObject {
     // MARK: Recording
 
     private func beginRecording(_ mode: Mode, handsFree: Bool = false) {
+        // Wispr only: there is no Claude mode (the hotkeys never report it, but be safe).
+        if wisprOnly && mode == .agent { return }
         guard recordingMode == nil else {
             if handsFree { hotkeys.endHandsFree() }
             return
@@ -204,34 +342,36 @@ final class AppController: ObservableObject {
             interruptAgentForRedirect()
             isRedirect = true
         }
+        let feedbackRoute = route(forDictation: mode == .dictate && !isRedirect)
         guard transcriber.isReadySync else {
             if handsFree { hotkeys.endHandsFree() }
-            bubble.flash(.error(text: "Speech model is still loading…"), seconds: 1.5)
+            flashFeedback(.error(text: "Speech model is still loading…"), seconds: 1.5, on: feedbackRoute)
             return
         }
         do {
             try recorder.start()
             if mode == .agent { ClaudeAgent.warmUpConnection() }
             recordingMode = mode
+            recordingRoute = feedbackRoute
             recordingIsHandsFree = handsFree
             recordingIsRedirect = isRedirect
             let startedAt = Date()
             recordingStartedAt = startedAt
-            bubble.model.resetLevels()
+            resetLevels()
             let hint = Self.listeningHint(handsFree: handsFree, redirect: isRedirect)
             if handsFree || isRedirect {
-                bubble.show(.listening(mode: mode, hint: hint))
+                showFeedback(.listening(mode: mode, hint: hint), on: feedbackRoute)
             } else {
                 // Audio starts immediately (no lost words), but the bubble waits a beat so quick
                 // ⌘C-style shortcuts with the right-hand ⌘ don't flash it.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
                     guard let self, self.recordingMode == mode, self.recordingStartedAt == startedAt else { return }
-                    self.bubble.show(.listening(mode: mode, hint: hint))
+                    self.showFeedback(.listening(mode: mode, hint: hint), on: feedbackRoute)
                 }
             }
         } catch {
             if handsFree { hotkeys.endHandsFree() }
-            bubble.flash(.error(text: "Microphone error: \(error.localizedDescription)"), seconds: 3)
+            flashFeedback(.error(text: "Microphone error: \(error.localizedDescription)"), seconds: 3, on: feedbackRoute)
         }
     }
 
@@ -243,12 +383,16 @@ final class AppController: ObservableObject {
 
     /// Right ⌘ was held (dictation) and Right ⌥ joined: keep the same audio, send it to Claude instead.
     private func upgradeRecordingToAgent() {
+        guard !wisprOnly else { return }
         guard let current = recordingMode else {
             beginRecording(.agent)
             return
         }
         guard current == .dictate, !recordingIsHandsFree else { return }
         recordingMode = .agent
+        // Claude always shows in the notch: move the listening feedback there.
+        if recordingRoute == .pill { pillController?.hide() }
+        recordingRoute = .notch
         ClaudeAgent.warmUpConnection()
         bubble.show(.listening(mode: .agent, hint: nil))
     }
@@ -262,6 +406,7 @@ final class AppController: ObservableObject {
         recordingIsRedirect = false
         let captured = recorder.stop()
         let heldFor = Date().timeIntervalSince(recordingStartedAt)
+        let feedbackRoute = recordingRoute
 
         // A quick tap of the key is almost always accidental (or the first half of a double-tap).
         guard wasHandsFree || heldFor > 0.3, !captured.samples.isEmpty else {
@@ -269,7 +414,7 @@ final class AppController: ObservableObject {
                 cursor.endTask()
                 bubble.flash(.done(text: "Paused. Hold right ⌘⌥ to give new directions."), seconds: 2)
             } else {
-                bubble.hide()
+                hideFeedback(on: feedbackRoute)
             }
             return
         }
@@ -278,20 +423,20 @@ final class AppController: ObservableObject {
             return
         }
 
-        bubble.show(.working(icon: .waveform, text: nil))
+        showFeedback(.working(icon: .waveform, text: nil), on: feedbackRoute)
         // Claude mode: grab the screenshot while the speech is being transcribed.
         let screenshotTask: Task<ScreenCapture.Shot?, Never>? = mode == .agent && CGPreflightScreenCaptureAccess()
             ? Task { try? await ScreenCapture.capture(displayID: ScreenCapture.displayUnderMouse()) }
             : nil
 
-        startWork { [weak self] in
+        startWork(feedbackRoute: feedbackRoute) { [weak self] in
             guard let self else { return }
             let heard = try await self.transcriber.transcribe(captured.samples, sampleRate: captured.sampleRate)
             let text = self.dictionary.apply(to: heard) // your words and fixes
             try Task.checkCancellation()
             guard !text.isEmpty else {
                 if wasRedirect { self.cursor.endTask() }
-                self.bubble.flash(.error(text: "Didn't catch that."), seconds: 1.2)
+                self.flashFeedback(.error(text: "Didn't catch that."), seconds: 1.2, on: feedbackRoute)
                 return
             }
             switch mode {
@@ -299,12 +444,12 @@ final class AppController: ObservableObject {
                 self.history.add(text, appName: NSWorkspace.shared.frontmostApplication?.localizedName)
                 if AXIsProcessTrusted() {
                     TextInserter.paste(text)
-                    self.bubble.flash(.done(text: nil), seconds: 0.7)
+                    self.flashFeedback(.done(text: nil), seconds: 0.7, on: feedbackRoute)
                 } else {
                     // Can't post ⌘V without Accessibility; leave the text on the clipboard instead.
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
-                    self.bubble.flash(.error(text: "Copied to clipboard. Allow Accessibility for Atlas to paste automatically."), seconds: 4)
+                    self.flashFeedback(.error(text: "Copied to clipboard. Allow Accessibility for Atlas to paste automatically."), seconds: 4, on: feedbackRoute)
                 }
             case .agent:
                 try await self.runAgent(instruction: text, prefetchedShot: await screenshotTask?.value)
@@ -321,24 +466,26 @@ final class AppController: ObservableObject {
         hotkeys.endHandsFree()
         _ = recorder.stop()
         if wasRedirect { cursor.endTask() }
-        bubble.hide()
+        hideFeedback(on: recordingRoute)
     }
 
     private func cancelEverything() {
-        visuals.close()
-        textActions.closeAll()
-        shelf.closeShelf()
+        if !wisprOnly {
+            visuals.close()
+            textActions.closeAll()
+            shelf.closeShelf()
+        }
         if recordingMode != nil { cancelRecording() }
         if let workTask {
             workTask.cancel()
-            cursor.endTask()
+            if !wisprOnly { cursor.endTask() }
         }
     }
 
     // MARK: Work
 
     /// Runs a job, making sure a superseded job can't clear the newer one's state or UI.
-    private func startWork(_ job: @escaping @MainActor () async throws -> Void) {
+    private func startWork(feedbackRoute: FeedbackRoute, _ job: @escaping @MainActor () async throws -> Void) {
         workGeneration += 1
         let generation = workGeneration
         workTask = Task { [weak self] in
@@ -347,9 +494,9 @@ final class AppController: ObservableObject {
             } catch {
                 guard let self, self.workGeneration == generation else { return } // superseded: stay quiet
                 if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    self.bubble.flash(.done(text: "Stopped."), seconds: 0.8)
+                    self.flashFeedback(.done(text: "Stopped."), seconds: 0.8, on: feedbackRoute)
                 } else {
-                    self.bubble.flash(.error(text: error.localizedDescription), seconds: 5)
+                    self.flashFeedback(.error(text: error.localizedDescription), seconds: 5, on: feedbackRoute)
                 }
             }
             guard let self, self.workGeneration == generation else { return }
